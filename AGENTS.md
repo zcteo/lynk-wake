@@ -37,13 +37,27 @@
 
 ## 4. 开发与提交流程（重要）
 
-- **未得到用户明确指令时，禁止私自提交代码（不要自动执行 `git commit`）**。
-- 只有用户明确要求提交时，才执行提交；提交前确认当前改动都属于本次任务。
-- 提交代码时，commit message 用**一句简短的中文**，例如：`新增唤醒结果确认`。
-- 开发过程中不要每改一行就 commit；用户要求提交时，在功能开发并验证完成后统一提交一次。
-- 提交前检查 `git status --short`，不要提交 `build/`、`.gradle/`、`local.properties`、APK 等被忽略文件。
-- 如果工作区存在与本任务无关的改动，不要混入本次 commit。
-- 文档和代码一起改时，一起提交（仅在用户明确要求提交时）。
+### 4.1 默认不提交（硬性规则）
+
+- **没有用户在当次对话中的明确提交指令时，不要执行任何 git 写操作**：不要 `git commit`，也不要顺手 `git add` / `git reset` / `git push`。改代码、改文档、构建、安装、验证都不等于提交。
+- 只有用户直接给出提交祈使句时才算明确指令，例如“提交”“commit”“提交代码”“把这些改动提交一下”。指令只对当次有效，一次指令最多 commit 一次。
+- 以下说法**不算**提交指令，绝不能据此执行 `git commit`：
+  - “随仓库提交”“放到仓库里”“纳入版本管理”“入库” → 只表示把文件放进仓库目录、确保不被 `.gitignore` 忽略，**不是现在 commit**；
+  - “以后要发布 / 推到 GitHub”“等会提交”“准备提交” → 计划或背景说明，不是指令；
+  - 只是描述改动该归到哪一类、或让在文档/README 里说明以后怎么提交。
+- **有歧义就默认不提交**：拿不准对方是不是要提交时，先问“要我现在提交吗？”，不要自行解读。
+- 未经明确要求，也不要 `git push`、不要改远程、不要 `--amend`、不要改写历史。
+- 跑完任务后在回复里最多提示一句“改动未提交，需要的话我来提交”，不能多做。
+
+### 4.2 收到明确提交指令后才做的事
+
+- 提交前先 `git status --short` 和 `git diff --stat`，确认改动都属于本次任务；
+- 工作区有与本任务无关的改动时，不要混入本次 commit；
+- 不要提交 `build/`、`.gradle/`、`local.properties`、APK 等被忽略文件；
+- commit message 用**一句简短的中文**，例如：`新增唤醒结果确认`；
+- 文档和代码一起改时，一起提交；
+- 若报 `Author identity unknown`（本机未配置 git 身份），用 `git config --local user.name` / `user.email` 配置仓库本地身份（与历史提交作者一致）后再提交，并在回复中说明；
+- 提交完成后回复 commit hash；除非用户明确要求，不要 push。
 
 ## 5. 构建、验证与安装
 
@@ -104,6 +118,11 @@ cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
   - 领克主进程、`:dkservice`、`MiuiService`、`DigitalKeyBgService` 的启动情况；
   - 车边验证要单独记录（接近解锁、远离上锁、耗时、屏幕状态）。
 - 只有编译/日志而没有实车结果时，要明确写“未在实车验证”。
+
+### 5.5 签名（debug）
+
+- debug 构建固定使用仓库内 `keystore/lynk-wake-debug.jks`（`app/build.gradle.kts` 已配置），不要改回 `~/.android/debug.keystore`，否则后续无法覆盖安装；
+- 该共享 debug key 随仓库提交，仅用于调试，**不得用于正式发布**；release 签名材料（keystore、密码）不提交。
 
 ## 6. 已确认的关键技术事实（2026-12-19，领克 4.3.3 / OPPO PHY110 Android 17）
 
@@ -203,7 +222,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 ## 9. 安全与隐私
 
 - 日志、截图、文档中移除 VIN、车牌、位置、设备地址、密钥等敏感信息；示例名称用 `Lynk&CoVehicle123` 之类占位，不要写真实尾号或 MAC。
-- 不提交签名材料、本地诊断原件、厂商 APK 等；`local.properties`、APK、build 输出不入库。
+- 不提交 release 签名材料（release keystore、密码等）、本地诊断原件、厂商 APK 等；`local.properties`、APK、build 输出不入库。`keystore/lynk-wake-debug.jks` 是例外（公开的共享 debug key，见 5.5）。
 - 不要未经用户要求执行 `am force-stop`、`pm clear`、卸载等影响用户手机数据的操作；调试需要时先说明。
 
 ## 10. 开工前检查清单

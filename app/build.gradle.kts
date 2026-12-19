@@ -9,6 +9,15 @@ android {
     namespace = "io.github.zcteo.lynkwake"
     compileSdk = 36
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("keystore/lynk-wake-debug.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     defaultConfig {
         applicationId = "io.github.zcteo.lynkwake"
         minSdk = 31

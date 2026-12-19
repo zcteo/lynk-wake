@@ -86,6 +86,12 @@ adb.exe install -r app/build/outputs/apk/debug/app-debug.apk
 .\gradlew.bat :app:lintDebug
 ```
 
+### debug 签名
+
+- debug 构建固定使用仓库内的 `keystore/lynk-wake-debug.jks`（PKCS12，alias `androiddebugkey`，store/key 密码均为 `android`，RSA 2048，有效期 10000 天），`app/build.gradle.kts` 的 debug signingConfig 已指向它；
+- 该 keystore 随仓库提交：任何机器 clone 后构建出的 debug APK 签名一致，可直接 `adb install -r` 覆盖安装；
+- 这是公开的共享调试签名，**仅用于调试**；正式发布请自备 release keystore，并确保 keystore 与密码不入库。
+
 ## 已知限制
 
 - 依赖领克 App 4.3.3 的导出服务 `MiuiService`；官方后续版本若修改组件或权限，会失效。

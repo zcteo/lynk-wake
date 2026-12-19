@@ -224,6 +224,16 @@ startForegroundService(intent)
   ```
   然后用 Windows JDK 17 运行 `gradlew.bat`。
 
+### 5.1.1 2026-12-19 本机（Windows `C:\Users\hy`）环境与 debug 签名
+
+- JDK 17：`C:\Users\hy\tools\jdk-17.0.21.1+2`（Temurin 17.0.21.1）
+- Android SDK：`C:\Users\hy\Android\Sdk`（cmdline-tools 19.0、platforms;android-36、build-tools;36.0.0 与 35.0.0、platform-tools）
+- `local.properties`：`sdk.dir=C\:\\Users\\hy\\Android\\Sdk`（不入库）
+- `adb`：WinGet 安装的 platform-tools，在 PATH 中
+- debug 签名：仓库内 `keystore/lynk-wake-debug.jks`（alias `androiddebugkey`，store/key 密码 `android`），由 `app/build.gradle.kts` 的 debug signingConfig 指定；随仓库提交，任何机器 debug 构建签名一致，可互相覆盖安装
+- 与旧机器 `~/.android/debug.keystore` 签名的旧包不兼容，首次切换需卸载旧版一次
+- sdkmanager 在 Windows 上下载卡住时，设置 `JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true` 后重试即可
+
 ### 5.2 Windows 侧构建（推荐）
 
 PowerShell：
