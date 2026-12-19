@@ -1,0 +1,214 @@
+# AGENTS.md
+
+本项目是独立的 Android 极简工具 **领克唤醒（lynk-wake）**。开始工作前先读本文件和 `docs/HANDOFF.md`；需要核对技术依据时再读 `docs/BACKGROUND.md`。
+
+## 1. 语言与回复
+
+- 默认用**简体中文**回复；代码、命令、路径、标识符、错误信息保持原文。
+- git commit message 必须用**中文**。
+
+## 2. 项目定位（必须遵守）
+
+本应用只做一件事：
+
+> 在后台发现已绑定车机的 BLE 广播 → 唤醒领克官方 App 的数字钥匙服务，让领克 App 自己执行接近解锁 / 远离上锁。
+
+明确不做、不要主动扩 scope：
+
+- 不托管官方小组件、不读取车况、不点官方卡片、不处理官方确认弹窗；
+- 不做穿戴/语音/米家/自动解锁/自动锁车逻辑；
+- 不主动连接车机 GATT，只扫描 BLE 广播；
+- 不使用无障碍、悬浮窗、后台静默拉起 Activity；
+- 不修改、反编译、注入领克 App，不绕过系统权限；
+- 不修改参考项目 `pocket-car-control` 或其他仓库；
+- 保持简单、低功耗，新增功能前先确认是否属于上述唯一目标。
+
+## 3. 包名、版本与依赖
+
+- 项目目录：`/home/zzc/open/lynk-wake`
+- 语言：Kotlin
+- `namespace` / `applicationId`：`io.github.zcteo.lynkwake`
+- 应用名：`领克唤醒`
+- minSdk 31 / targetSdk 35 / compileSdk 36
+- Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
+- 当前版本：`versionName = "0.1.0"`，`versionCode = 1`
+- **未正式发布前不要修改版本号**。
+- 依赖保持最小；当前没有 AndroidX 依赖，不要无故引入。
+
+## 4. 开发与提交流程（重要）
+
+- **未得到用户明确指令时，禁止私自提交代码（不要自动执行 `git commit`）**。
+- 只有用户明确要求提交时，才执行提交；提交前确认当前改动都属于本次任务。
+- 提交代码时，commit message 用**一句简短的中文**，例如：`新增唤醒结果确认`。
+- 开发过程中不要每改一行就 commit；用户要求提交时，在功能开发并验证完成后统一提交一次。
+- 提交前检查 `git status --short`，不要提交 `build/`、`.gradle/`、`local.properties`、APK 等被忽略文件。
+- 如果工作区存在与本任务无关的改动，不要混入本次 commit。
+- 文档和代码一起改时，一起提交（仅在用户明确要求提交时）。
+
+## 5. 构建、验证与安装
+
+### 5.1 环境注意（已踩坑）
+
+- Windows 侧 Android SDK 在 `D:\App\AndroidSdk`，`adb.exe` 在 `D:\App\AndroidSdk\platform-tools\adb.exe`。
+- **WSL 中 `/mnt/d/App/AndroidSdk` 是 Windows 版 SDK（只有 `.exe` 工具）**，Linux Gradle 不能直接用于构建，会报 `missing AAPT` / `Installed Build Tools revision ... is corrupted`。
+- 当前机器 WSL 的默认 `java`（JDK 21 运行时）没有 `javac`，会报 `Toolchain ... does not provide ... [JAVA_COMPILER]`；构建使用 JDK 17：
+  - WSL：`/usr/lib/jvm/java-17-openjdk-amd64`
+  - Windows：`D:\App\jdk-17.0.8`
+- 在 WSL 中运行 adb 必须使用 Windows 的 `adb.exe`，不要用 Linux 版 adb 连 USB 真机。
+- Windows 侧已有一套可构建副本（如存在）：`C:\temp\lynk-wake-build`，其中 `local.properties` 写：
+  ```properties
+  sdk.dir=D\:\\App\\AndroidSdk
+  ```
+- 若 `dl.google.com` 从 WSL Gradle 访问 TLS 失败，可临时使用阿里云镜像完成构建；**提交前 `settings.gradle.kts` 要恢复为标准 `google()` / `mavenCentral()`**。
+
+### 5.2 构建命令
+
+Windows PowerShell（推荐）：
+
+```powershell
+$env:JAVA_HOME = 'D:\App\jdk-17.0.8'
+$env:ANDROID_HOME = 'D:\App\AndroidSdk'
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:lintDebug
+```
+
+WSL 中若从 Windows 侧调用，可用：
+
+```bash
+cmd.exe /c "set \"JAVA_HOME=D:\App\jdk-17.0.8\" && gradlew.bat :app:lintDebug :app:assembleDebug --console=plain --no-daemon"
+```
+
+（需在 Windows 可访问的项目副本中运行，WSL 路径需先复制到如 `C:\temp\lynk-wake-build`。）
+
+APK 输出：
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+### 5.3 安装与启动
+
+```bash
+ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
+cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
+"$ADB" install -r 'C:\temp\lynk-wake-app-debug.apk'
+"$ADB" shell am start -W -n io.github.zcteo.lynkwake/.MainActivity
+```
+
+### 5.4 真机验收要求
+
+- 每次功能改动至少通过 `:app:assembleDebug` 和 `:app:lintDebug`。
+- 涉及唤醒链路的改动，必须在真机上验证并记录结果：
+  - 领克 App 版本、手机型号/系统版本；
+  - 手动唤醒结果：`唤醒结果：成功` / `失败`；
+  - 领克主进程、`:dkservice`、`MiuiService`、`DigitalKeyBgService` 的启动情况；
+  - 车边验证要单独记录（接近解锁、远离上锁、耗时、屏幕状态）。
+- 只有编译/日志而没有实车结果时，要明确写“未在实车验证”。
+
+## 6. 已确认的关键技术事实（2026-12-19，领克 4.3.3 / OPPO PHY110 Android 17）
+
+### 6.1 领克官方 App 唤醒入口
+
+- 包名：`com.lynkco.customer`
+- 导出服务：
+
+```text
+com.lynkco.customer/com.ecarx.blekey.thirdadapter.service.MiuiService
+```
+
+  - `exported=true`，无自定义权限
+  - action：`com.geely.geometry.miuiservice.action`
+  - `foregroundServiceType=0x10`（connectedDevice）
+- 内部服务：
+
+```text
+com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
+```
+
+  - `exported=false`，运行在 `:dkservice`，由领克 App 自己启动，第三方不能直接绑定。
+- 正确调用方式（已验证）：
+  ```kotlin
+  Intent("com.geely.geometry.miuiservice.action")
+      .setPackage("com.lynkco.customer")
+  startForegroundService(intent)
+  ```
+- 普通 `startService` 在 Android 12+ 后台会被 `Background start not allowed` 拒绝。
+- 领克 App 冷启动后约 22 秒开始 BLE 扫描（`SysBleScanImpl`，约 20 秒扫描 / 7 秒间隔）。
+
+### 6.2 唤醒结果判定
+
+- `WakeLauncher` 在 `startForegroundService` 后对 `MiuiService` 做一次 5 秒 `bindService` 探测；
+- `onServiceConnected` / `onNullBinding` → 显示 `唤醒结果：成功` / toast `唤醒成功`；
+- 超时或异常 → 显示 `唤醒结果：失败` / toast `唤醒失败`；
+- 不显示中间“确认中”提示；
+- 该结果只表示**领克服务被系统创建**，不表示车辆已解锁。
+
+### 6.3 车机 BLE 名称
+
+- 数字钥匙广播名格式：`Lynk&CoVehicle[数字]`，例如 `Lynk&CoVehicle123`；
+- 同一辆车可能有多个 MAC（RPA 地址轮换），名称不变；
+- 经典蓝牙 `LYNK&CO` 是车机主机，**不是数字钥匙**；
+- 车机选择有两种方式：
+  - **检测已连接车机（推荐）**：读系统 `BluetoothManager.getConnectedDevices(GATT / GATT_SERVER)`，按名称正则 `^Lynk&CoVehicle[0-9]+$` 过滤、排除 classic，恰好一个才接受；
+  - **扫描附近车机（10 秒）**：只显示名称匹配的设备，按名称聚合取最强 RSSI。
+- 后台扫描保存 `car_name` + `car_address`，同时使用名称过滤和地址过滤，并在发现新地址时更新地址以兼容 RPA。
+- 参考项目 `pocket-car-control` 的做法见 `docs/BACKGROUND.md`；本项目不复制其小组件/车控逻辑。
+
+### 6.4 OPPO / ColorOS 关联启动限制
+
+- 若领克 App 被强停/未运行，OPPO `OplusAppStartupManager` 默认会阻止来自本 App 的 `startForegroundService` 和 `bindService`（日志 `Type ss` / `Type bs`）。
+- 解决方式：用户手动进入 OPPO 系统设置的 **「关联启动」** 页面，打开列表中的 **「领克」**。
+  - 页面：`com.oplus.battery/com.oplus.startupapp.view.AssociateStartActivity`
+  - 该页面受 `oplus.permission.OPLUS_COMPONENT_SAFE` 保护，普通 App 和 adb shell 都不能直接打开。
+  - **不是**在领克 App 内部设置里，也**不要**去打开「领克唤醒」。
+- 已验证：在关联启动页打开「领克」后，强制停止领克 App，再从本 App 手动唤醒可以成功启动领克主进程、`:dkservice`、`MiuiService`、`DigitalKeyBgService`。
+- 若领克 App 已经在后台存活，再次触发 action 是允许的。
+- 不要尝试用无障碍/悬浮窗/签名权限绕过该限制。
+
+## 7. 代码结构
+
+| 文件 | 职责 |
+| --- | --- |
+| `app/src/main/java/io/github/zcteo/lynkwake/MainActivity.kt` | 权限、车机选择（GATT 已连接 / 附近扫描）、后台检测开关、手动唤醒、唤醒结果展示 |
+| `WakeService.kt` | 前台服务：按名称+地址扫描 BLE；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟 |
+| `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` + 5 秒 `bindService` 成功确认 |
+| `Prefs.kt` | `car_name`、`car_address`、`monitoring` |
+| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败） |
+| `AndroidManifest.xml` | BLE/前台服务/通知权限、`<queries>` 包可见性、`WakeService` |
+| `docs/HANDOFF.md` | 交接、构建环境、车边调试步骤、排障、待验证清单 |
+| `docs/BACKGROUND.md` | 参考项目与真机 adb 证据 |
+
+## 8. 常用 adb 验证命令
+
+```bash
+ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
+
+# 设备
+"$ADB" devices -l
+
+# 本应用版本
+"$ADB" shell dumpsys package io.github.zcteo.lynkwake | grep -E 'versionName|versionCode'
+
+# 领克进程/服务
+"$ADB" shell 'ps -A | grep -i lynkco'
+"$ADB" shell 'dumpsys activity services com.lynkco.customer' | grep -E 'MiuiService|DigitalKeyBgService|isForeground'
+
+# 领克 BLE 扫描是否启动（等待约 22 秒）
+"$ADB" logcat -d -v time | grep -iE 'BluetoothLeScanner|SysBleScan|MiuiService|DigitalKeyBgService|OplusAppStartupManager' | tail -80
+
+# 领克车机蓝牙名称线索
+"$ADB" shell dumpsys bluetooth_manager | grep -iE 'Lynk|CoVehicle' | head -40
+```
+
+## 9. 安全与隐私
+
+- 日志、截图、文档中移除 VIN、车牌、位置、设备地址、密钥等敏感信息；示例名称用 `Lynk&CoVehicle123` 之类占位，不要写真实尾号或 MAC。
+- 不提交签名材料、本地诊断原件、厂商 APK 等；`local.properties`、APK、build 输出不入库。
+- 不要未经用户要求执行 `am force-stop`、`pm clear`、卸载等影响用户手机数据的操作；调试需要时先说明。
+
+## 10. 开工前检查清单
+
+1. `git status -sb` 与 `git log --oneline -3`，确认当前分支（`master`）和工作区状态；
+2. 阅读 `docs/HANDOFF.md` 的相关章节；
+3. 确认需求没有超出第 2 节的极简定位；
+4. 改动完成后统一构建 + lint + 真机验证；**是否提交以用户明确指令为准，不要私自提交**。

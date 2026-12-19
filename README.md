@@ -1,0 +1,93 @@
+# 领克唤醒（lynk-wake）
+
+极简 Android 工具，只做一件事：
+
+> 在后台发现已绑定车机的 BLE 广播 → 唤醒领克官方 App 的数字钥匙服务，让领克 App 自己执行接近解锁 / 远离上锁。
+
+**本应用不做车控**：不托管小组件、不读取车况、不点按钮、不做穿戴/语音/自动解锁逻辑，也不主动连接车机 GATT。
+
+## 原理
+
+验证依据（领克 4.3.3 / `com.lynkco.customer`，OPPO Android 17 真机）：
+
+- 导出服务：`com.ecarx.blekey.thirdadapter.service.MiuiService`
+  - `android:exported="true"`，无自定义权限
+  - action：`com.geely.geometry.miuiservice.action`
+- 对该 action 调用 `startForegroundService` 后，领克 App 会自己启动 `DigitalKeyBgService` 并开始周期 BLE 扫描（冷启动约 22 秒）。
+- `DigitalKeyBgService` 本身是 `exported=false`，不需要、也不能由第三方直接绑定。
+
+因此本 App 只负责：
+
+1. 按车机名称（如 `Lynk&CoVehicle123`）+ 最近地址做低功耗 BLE 广播扫描；
+2. 发现车机广播后，调用 `startForegroundService` 启动上述 `MiuiService`；
+3. 唤醒后暂停扫描 2 分钟（`WAKE_COOLDOWN_MS`），之后继续等待下一次信号。
+
+## 使用
+
+1. 安装并打开应用，授予“附近设备”和通知权限；
+2. 打开手机蓝牙；
+3. 车机选择（任选一种）：
+   - **推荐**：先在领克 App 里连接本车数字钥匙，再回到本应用点“检测已连接车机（推荐）”。应用会读取 Android GATT 已连接设备，只接受名称匹配 `Lynk&CoVehicle[0-9]+` 的设备；如果检测到多台，会要求只连接本车。
+   - **备选**：靠近车机，点“扫描附近车机（10 秒）”。应用只显示名称匹配 `Lynk&CoVehicle[0-9]+` 的设备，并按名称聚合（同一辆车的轮换地址只显示一条）。
+   - 注意：经典蓝牙名 `LYNK&CO` 是车机主机，不是数字钥匙；`Lynk&CoVehicle123` 这类才是数字钥匙（多个 MAC 可能是同一辆车的蓝牙地址轮换）。
+4. 点击“开始后台检测”；
+   - 测试时可直接点“手动唤醒领克 App（测试）”，不依赖车机广播，直接触发同一条唤醒链路；
+   - 操作后不弹中间提示，最终只显示“唤醒结果：成功 / 失败”（并通过 toast 提示最终结果）：通过绑定领克 `MiuiService` 的回调确认服务是否真的被系统创建；超时通常表示被 ROM 拦截；
+   - OPPO/ColorOS 需要在系统设置的「关联启动」页面把「领克」打开（不是领克 App 内的设置，也不是打开「领克唤醒」），否则领克被强停时会被系统拦截；
+5. 在领克 App 内开启“接近解锁 / 远离上锁”，并确认领克 App 的通知/后台权限正常；
+6. 需要停止时，在应用内点“停止后台检测”，或点通知里的“停止”。
+
+## 文档
+
+- [AGENTS.md](AGENTS.md)：给后续 Agent 的项目边界、构建/提交规范、关键结论
+- [交接与车边调试指南](docs/HANDOFF.md)：当前状态、构建环境、车边验证步骤、adb 命令、排障
+- [背景调研与真机证据](docs/BACKGROUND.md)：参考项目 `pocket-car-control` 的车机选择实现、领克 App 4.3.3 Manifest 与启动实验记录
+
+## 版本
+
+当前 `0.1.0`（versionCode 1），未正式发布；发布前不要递增版本号。
+
+## 关键参数
+
+- `WakeService.WAKE_COOLDOWN_MS = 120_000L`：唤醒后暂停扫描 2 分钟，降低耗电和重复唤醒；
+- 扫描模式：`SCAN_MODE_BALANCED`；车机选择页临时用 `SCAN_MODE_LOW_LATENCY` 扫 10 秒；
+- 保存车机名称（如 `Lynk&CoVehicle123`）+ 最近地址；后台扫描优先按名称过滤，同时保留地址过滤，以兼容蓝牙地址轮换；
+- 仅扫描广播，不发起 GATT 连接。
+
+## 构建
+
+需要 JDK 17 和 Android SDK（compileSdk 36，build-tools 36）。
+
+- **Windows（推荐）**：在 PowerShell 中：
+
+```powershell
+$env:JAVA_HOME = 'D:\App\jdk-17.0.8'
+$env:ANDROID_HOME = 'D:\App\AndroidSdk'
+.\gradlew.bat :app:assembleDebug
+```
+
+- **WSL**：`/mnt/d/App/AndroidSdk` 是 Windows 版 SDK（只有 `.exe` 工具），Linux Gradle 不能直接使用；请在 Windows 侧构建，或在 WSL 中另装一套 Linux Android SDK 后执行 `./gradlew :app:assembleDebug`。
+
+APK 输出：
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+安装（Windows adb）：
+
+```bash
+adb.exe install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+代码检查：
+
+```powershell
+.\gradlew.bat :app:lintDebug
+```
+
+## 已知限制
+
+- 依赖领克 App 4.3.3 的导出服务 `MiuiService`；官方后续版本若修改组件或权限，会失效。
+- 领克 App 被唤醒后是否能持续后台运行取决于系统/厂商省电策略；建议将两边的电池限制设为不受限。
+- 尚未在实车旁验证“唤醒 → 官方接近解锁/远离上锁”的完整链路。
