@@ -31,7 +31,7 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 ## 2. 当前状态（2026-12-19）
 
 - 项目目录：`/home/zzc/open/lynk-wake`
-- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"` → `io.github.zcteo.lynkwake.debug`，可与 release 共存）
+- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug/release 同包名；debug 仅 `versionName` 追加 `_debug`，并使用橙色图标）
 - 应用名：`领克唤醒`
 - Kotlin，minSdk 31，targetSdk 35，compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
@@ -288,7 +288,7 @@ cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
 启动：
 
 ```bash
-"$ADB" shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake.MainActivity
+"$ADB" shell am start -W -n io.github.zcteo.lynkwake/io.github.zcteo.lynkwake.MainActivity
 ```
 
 ## 6. 车边调试步骤（按顺序）
@@ -377,7 +377,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - 确认 `BLUETOOTH_SCAN` 权限已授予：
 
 ```bash
-"$ADB" shell dumpsys package io.github.zcteo.lynkwake.debug | grep -E 'BLUETOOTH_SCAN|BLUETOOTH_CONNECT|granted='
+"$ADB" shell dumpsys package io.github.zcteo.lynkwake | grep -E 'BLUETOOTH_SCAN|BLUETOOTH_CONNECT|granted='
 ```
 
 - 如果 `ScanFilter` 按名称/地址过滤导致收不到（某些 ROM 对 scan response 过滤不一致），可改为空 filter 扫描并在回调里按 `scanRecord.deviceName` 匹配；这是下一步可改点。
