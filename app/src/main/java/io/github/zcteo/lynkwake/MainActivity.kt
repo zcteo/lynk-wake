@@ -3,6 +3,8 @@ package io.github.zcteo.lynkwake
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -16,15 +18,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
-import android.os.Build
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -44,7 +49,12 @@ class MainActivity : Activity() {
     private lateinit var deviceList: LinearLayout
     private lateinit var scanButton: Button
     private lateinit var toggleButton: Button
+    private lateinit var overlayButton: Button
+    private lateinit var batteryButton: Button
+    private lateinit var hideRecentsCheck: CheckBox
 
+    private var updatingKeepAliveUi = false
+    private var lastRestoreAt = 0L
     private var scanner: BluetoothLeScanner? = null
     private var scanCallback: ScanCallback? = null
     private var selectionScanning = false
@@ -143,13 +153,71 @@ class MainActivity : Activity() {
 
         detailView = textView("", 14f, Color.DKGRAY)
         root.addView(detailView, matchWidth().apply { topMargin = dp(6) })
+
+        root.addView(
+            textView("保活设置", 16f, Color.BLACK, true)
+                .apply { setPadding(0, dp(16), 0, 0) }
+        )
+        root.addView(
+            textView(
+                "建议依次设置：最近任务锁定、允许自启动、忽略电池优化、允许悬浮窗保活（1×1 透明窗口，不使用无障碍）。",
+                12f,
+                Color.GRAY
+            ).apply { setPadding(0, dp(4), 0, dp(4)) }
+        )
+
+        overlayButton = primaryButton("悬浮窗保活：未授权（点击授权）") {
+            handleOverlayKeepAlive()
+        }
+        root.addView(overlayButton, matchWidth().apply { topMargin = dp(6) })
+
+        batteryButton = primaryButton("忽略电池优化：未开启（点击设置）") {
+            handleBatteryOptimization()
+        }
+        root.addView(batteryButton, matchWidth().apply { topMargin = dp(6) })
+
+        root.addView(
+            primaryButton("允许自启动（打开应用详情）") { openAppDetails() },
+            matchWidth().apply { topMargin = dp(6) }
+        )
+        root.addView(
+            primaryButton("最近任务锁定（查看方法）") { showRecentsLockGuide() },
+            matchWidth().apply { topMargin = dp(6) }
+        )
+
+        hideRecentsCheck = CheckBox(this).apply {
+            text = "在最近任务隐藏本应用"
+            textSize = 15f
+            setOnCheckedChangeListener { _, checked ->
+                if (updatingKeepAliveUi) return@setOnCheckedChangeListener
+                if (checked) {
+                    showEnableHideRecentsDialog()
+                } else {
+                    Prefs.setExcludeFromRecents(this@MainActivity, false)
+                    applyExcludeFromRecents()
+                }
+            }
+        }
+        root.addView(hideRecentsCheck, matchWidth().apply { topMargin = dp(10) })
+        root.addView(
+            textView(
+                "建议先在最近任务中锁定本应用，再开启隐藏；隐藏后可能无法再锁定卡片。",
+                11f,
+                Color.GRAY
+            )
+        )
     }
 
     override fun onResume() {
         super.onResume()
         handler.removeCallbacks(refreshRunnable)
         handler.post(refreshRunnable)
+        applyExcludeFromRecents()
         maybeRestoreMonitoring()
+        if (WakeState.running || Prefs.monitoring(this)) {
+            KeepAliveOverlay.attach(this)
+        }
+        updateKeepAliveUi()
     }
 
     override fun onPause() {
@@ -169,8 +237,11 @@ class MainActivity : Activity() {
         if (Prefs.monitoringState(this) != true || WakeState.running) return
         if (!hasPermissions() || noCarSelected()) return
         if (!isBluetoothEnabled()) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRestoreAt < 1_000L) return
+        lastRestoreAt = now
         try {
-            startForegroundService(Intent(this, WakeService::class.java))
+            startService(Intent(this, WakeService::class.java))
         } catch (e: Exception) {
             Prefs.setMonitoring(this, false)
         }
@@ -179,6 +250,7 @@ class MainActivity : Activity() {
     private fun toggleMonitoring() {
         if (WakeState.running || Prefs.monitoring(this)) {
             Prefs.setMonitoring(this, false)
+            KeepAliveOverlay.detach(this)
             stopService(Intent(this, WakeService::class.java))
             WakeState.running = false
             WakeState.scanning = false
@@ -200,13 +272,138 @@ class MainActivity : Activity() {
         }
         Prefs.setMonitoring(this, true)
         try {
-            startForegroundService(Intent(this, WakeService::class.java))
+            startService(Intent(this, WakeService::class.java))
             WakeState.status = "正在启动"
         } catch (e: Exception) {
             Prefs.setMonitoring(this, false)
             toast("启动失败：${e.message ?: e.javaClass.simpleName}")
         }
         refreshUi()
+    }
+
+    private fun applyExcludeFromRecents() {
+        val exclude = Prefs.excludeFromRecents(this)
+        val manager = getSystemService(ActivityManager::class.java) ?: return
+        try {
+            manager.appTasks.forEach { task ->
+                try {
+                    task.setExcludeFromRecents(exclude)
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateKeepAliveUi() {
+        if (!::overlayButton.isInitialized || !::batteryButton.isInitialized) return
+        overlayButton.text = if (Settings.canDrawOverlays(this)) {
+            "悬浮窗保活：已授权"
+        } else {
+            "悬浮窗保活：未授权（点击授权）"
+        }
+        val powerManager = getSystemService(PowerManager::class.java)
+        val ignoringBattery =
+            powerManager?.isIgnoringBatteryOptimizations(packageName) == true
+        batteryButton.text = if (ignoringBattery) {
+            "忽略电池优化：已开启"
+        } else {
+            "忽略电池优化：未开启（点击设置）"
+        }
+        updatingKeepAliveUi = true
+        hideRecentsCheck.isChecked = Prefs.excludeFromRecents(this)
+        updatingKeepAliveUi = false
+    }
+
+    private fun handleOverlayKeepAlive() {
+        if (Settings.canDrawOverlays(this)) {
+            if (WakeState.running || Prefs.monitoring(this)) {
+                KeepAliveOverlay.attach(this)
+                toast("悬浮窗保活已开启")
+            } else {
+                toast("已授权，开启后台检测后生效")
+            }
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            openAppDetails()
+        }
+    }
+
+    private fun handleBatteryOptimization() {
+        val powerManager = getSystemService(PowerManager::class.java)
+        if (powerManager?.isIgnoringBatteryOptimizations(packageName) == true) {
+            toast("已忽略电池优化")
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e2: Exception) {
+                toast("无法打开电池优化设置")
+            }
+        }
+    }
+
+    private fun openAppDetails() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            toast("无法打开应用详情")
+        }
+    }
+
+    private fun showRecentsLockGuide() {
+        AlertDialog.Builder(this)
+            .setTitle("最近任务锁定")
+            .setMessage(
+                "1. 打开最近任务界面（多任务键或从底部上滑悬停）\n" +
+                    "2. 找到「领克唤醒」卡片\n" +
+                    "3. 长按卡片或点卡片菜单，选择「锁定」\n\n" +
+                    "不同 ColorOS 版本入口略有差异。建议先锁定卡片，再开启「在最近任务隐藏」。"
+            )
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun showEnableHideRecentsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("在最近任务隐藏")
+            .setMessage(
+                "隐藏后卡片不会出现在最近任务里。部分系统隐藏后无法再对卡片锁定，" +
+                    "建议先在最近任务锁定本应用，再开启隐藏。\n\n确定开启吗？"
+            )
+            .setPositiveButton("开启") { _, _ ->
+                Prefs.setExcludeFromRecents(this, true)
+                applyExcludeFromRecents()
+                updateKeepAliveUi()
+            }
+            .setNegativeButton("取消") { _, _ ->
+                updateKeepAliveUi()
+            }
+            .setOnCancelListener {
+                updateKeepAliveUi()
+            }
+            .show()
     }
 
     private fun noCarSelected(): Boolean =
@@ -498,13 +695,7 @@ class MainActivity : Activity() {
         Manifest.permission.BLUETOOTH_CONNECT
     )
 
-    private fun requestPermissionsList(): Array<String> {
-        val permissions = blePermissions().toMutableList()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        return permissions.toTypedArray()
-    }
+    private fun requestPermissionsList(): Array<String> = blePermissions()
 
     private fun hasPermissions(): Boolean = blePermissions().all {
         checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED

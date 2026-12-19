@@ -18,7 +18,7 @@
 - 不托管官方小组件、不读取车况、不点官方卡片、不处理官方确认弹窗；
 - 不做穿戴/语音/米家/自动解锁/自动锁车逻辑；
 - 不主动连接车机 GATT，只扫描 BLE 广播；
-- 不使用无障碍、悬浮窗、后台静默拉起 Activity；
+- 不使用无障碍、后台静默拉起 Activity；允许 1×1 透明悬浮窗保活（需用户授权「显示在其他应用上层」，不显示可见界面）；
 - 不修改、反编译、注入领克 App，不绕过系统权限；
 - 不修改参考项目 `pocket-car-control` 或其他仓库；
 - 保持简单、低功耗，新增功能前先确认是否属于上述唯一目标。
@@ -27,11 +27,11 @@
 
 - 项目目录：`/home/zzc/open/lynk-wake`
 - 语言：Kotlin
-- `namespace` / `applicationId`：`io.github.zcteo.lynkwake`
-- 应用名：`领克唤醒`
+- `namespace` / `applicationId`：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"`，实际包名为 `io.github.zcteo.lynkwake.debug`）
+- 应用名：`领克唤醒`（debug 构建使用橙色启动图标，`app/src/debug/res/drawable/ic_launcher.xml` 覆盖主图标）
 - minSdk 31 / targetSdk 35 / compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
-- 当前版本：`versionName = "0.1.0"`，`versionCode = 1`
+- 当前版本：基础 `versionName = "0.1.0"` + 构建时自动追加 `_shortCommitId_yyMMDD`（release 如 `0.1.0_ef418e9_261220`，debug 再追加 `_debug` → `0.1.0_ef418e9_261220_debug`），`versionCode = 1`
 - **未正式发布前不要修改版本号**。
 - 依赖保持最小；当前没有 AndroidX 依赖，不要无故引入。
 
@@ -106,7 +106,7 @@ app/build/outputs/apk/debug/app-debug.apk
 ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
 "$ADB" install -r 'C:\temp\lynk-wake-app-debug.apk'
-"$ADB" shell am start -W -n io.github.zcteo.lynkwake/.MainActivity
+"$ADB" shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake.MainActivity
 ```
 
 ### 5.4 真机验收要求
@@ -182,18 +182,33 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
   - **不是**在领克 App 内部设置里，也**不要**去打开「领克唤醒」。
 - 已验证：在关联启动页打开「领克」后，强制停止领克 App，再从本 App 手动唤醒可以成功启动领克主进程、`:dkservice`、`MiuiService`、`DigitalKeyBgService`。
 - 若领克 App 已经在后台存活，再次触发 action 是允许的。
-- 不要尝试用无障碍/悬浮窗/签名权限绕过该限制。
+- 不要尝试用无障碍/悬浮窗/签名权限绕过该限制（1×1 透明悬浮窗仅用于保活，不用于绕过关联启动限制）。
+
+### 6.5 保活策略（2026-12-19 新增，不含无障碍）
+
+- 后台服务：`WakeService` 为普通 Service（`START_STICKY`，无前台通知、无通知渠道）；
+  - 由于普通 Service 受 Android 8+ 后台执行限制，开机广播/磁贴里 `startService` 可能被系统拒绝；真机已确认后台约 95 秒仍存活、悬浮窗正常，Boot 未实测
+- 后台检测状态记录：`Prefs.monitoring`；只有记录为 `true` 才自动恢复，无记录/已停止不恢复；
+- 1×1 透明悬浮窗保活：`KeepAliveOverlay`，用户授予 `SYSTEM_ALERT_WINDOW` 后由 `WakeService` 运行期间挂载、销毁时移除（`TYPE_APPLICATION_OVERLAY`、1×1、`alpha=0`、不可触摸/焦点）；
+- 开机恢复：`BootReceiver`（`RECEIVE_BOOT_COMPLETED`），仅在 `monitoring == true` 且已选车机时启动 `WakeService`；
+- 快捷设置磁贴：`WakeTileService`（`BIND_QUICK_SETTINGS_TILE`），点击切换后台检测；无权限/未选车机时打开 App；
+- 保活引导：界面提供悬浮窗授权、忽略电池优化（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`）、允许自启动（应用详情）、最近任务锁定说明；
+- 最近任务隐藏：`Prefs.exclude_from_recents`，开启后对所有 `ActivityManager.appTasks` 调用 `setExcludeFromRecents(true)`；提示用户先锁定再隐藏；
+- 明确不做：无障碍、特殊权限/Shizuku、后台静默拉起。
 
 ## 7. 代码结构
 
 | 文件 | 职责 |
 | --- | --- |
-| `app/src/main/java/io/github/zcteo/lynkwake/MainActivity.kt` | 权限、车机选择（GATT 已连接 / 附近扫描）、后台检测开关、手动唤醒、唤醒结果展示 |
-| `WakeService.kt` | 前台服务：按名称+地址扫描 BLE；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟 |
+| `app/src/main/java/io/github/zcteo/lynkwake/MainActivity.kt` | 权限、车机选择（GATT 已连接 / 附近扫描）、后台检测开关、保活设置、手动唤醒、唤醒结果展示 |
+| `WakeService.kt` | 普通 Service（`START_STICKY`，无前台通知）：按名称+地址扫描 BLE；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟；运行期间挂载 1×1 悬浮窗 |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` + 5 秒 `bindService` 成功确认 |
-| `Prefs.kt` | `car_name`、`car_address`、`monitoring` |
+| `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（`SYSTEM_ALERT_WINDOW`） |
+| `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
+| `WakeTileService.kt` | 快捷设置磁贴开关 |
+| `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
 | `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败） |
-| `AndroidManifest.xml` | BLE/前台服务/通知权限、`<queries>` 包可见性、`WakeService` |
+| `AndroidManifest.xml` | BLE/开机/电池优化/悬浮窗权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
 | `docs/HANDOFF.md` | 交接、构建环境、车边调试步骤、排障、待验证清单 |
 | `docs/BACKGROUND.md` | 参考项目与真机 adb 证据 |
 
@@ -206,7 +221,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 "$ADB" devices -l
 
 # 本应用版本
-"$ADB" shell dumpsys package io.github.zcteo.lynkwake | grep -E 'versionName|versionCode'
+"$ADB" shell dumpsys package io.github.zcteo.lynkwake.debug | grep -E 'versionName|versionCode'
 
 # 领克进程/服务
 "$ADB" shell 'ps -A | grep -i lynkco'

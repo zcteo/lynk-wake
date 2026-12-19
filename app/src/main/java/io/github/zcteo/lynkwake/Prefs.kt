@@ -7,6 +7,7 @@ object Prefs {
     private const val KEY_ADDRESS = "car_address"
     private const val KEY_NAME = "car_name"
     private const val KEY_MONITORING = "monitoring"
+    private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -44,5 +45,12 @@ object Prefs {
 
     fun setMonitoring(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_MONITORING, enabled).apply()
+    }
+
+    fun excludeFromRecents(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_EXCLUDE_FROM_RECENTS, false)
+
+    fun setExcludeFromRecents(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_EXCLUDE_FROM_RECENTS, enabled).apply()
     }
 }

@@ -1,20 +1,20 @@
 # lynk-wake 交接与车边调试文档
 
-> 给换电脑后的新会话看。项目目前是**未发布原型**，版本保持 `0.1.0` / `versionCode 1`，未正式发布前不要改版本号。
+> 给换电脑后的新会话看。项目目前是**未发布原型**，基础版本保持 `0.1.0` / `versionCode 1`（`versionName` 构建时自动追加 `_shortCommitId_yyMMDD`，debug 再追加 `_debug`），未正式发布前不要改版本号。
 
 ## 0. 开发与提交流程（重要）
 
 - **未得到用户明确指令时，禁止私自提交代码（不要自动执行 `git commit`）**；
 - 用户明确要求提交时，在功能开发并验证完成后统一提交一次；
 - 提交时 commit message 使用**一句简短的中文**；
-- 未正式发布前保持 `versionCode = 1` / `versionName = "0.1.0"`，不要因为本地调试递增版本号。
+- 未正式发布前保持 `versionCode = 1` / 基础 `versionName = "0.1.0"`；`versionName` 由构建脚本自动生成 `0.1.0_<shortCommitId>_<yyMMDD>`（debug 追加 `_debug`），不要手动改基础版本或递增 versionCode。
 
 ## 1. 项目目标（只做这一件事）
 
 在后台探测已绑定车机的 BLE 广播，然后唤醒领克官方 App 的数字钥匙服务：
 
 ```
-LynkKey 车机广播 → 本 App 前台服务扫描 → startForegroundService(领克 MiuiService)
+LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(领克 MiuiService)
                                                           ↓
                                            领克 App 自己完成接近解锁/远离上锁
 ```
@@ -26,16 +26,16 @@ LynkKey 车机广播 → 本 App 前台服务扫描 → startForegroundService(�
 - 不做穿戴/语音/米家/自动锁车逻辑
 - 不主动连接车机 GATT（只扫描广播）
 - 不修改/反编译/注入领克 App，不绕过官方权限
-- 不使用无障碍、悬浮窗、后台静默拉起 Activity
+- 不使用无障碍、后台静默拉起 Activity（允许 1×1 透明悬浮窗保活，需用户授权「显示在其他应用上层」）
 
 ## 2. 当前状态（2026-12-19）
 
 - 项目目录：`/home/zzc/open/lynk-wake`
-- 包名 / applicationId：`io.github.zcteo.lynkwake`
+- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"` → `io.github.zcteo.lynkwake.debug`，可与 release 共存）
 - 应用名：`领克唤醒`
 - Kotlin，minSdk 31，targetSdk 35，compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
-- 版本：`0.1.0`（versionCode 1，未发布）
+- 版本：基础 `0.1.0`（versionCode 1，未发布）；release `versionName = 0.1.0_<shortCommitId>_<yyMMDD>`，debug `versionName = 0.1.0_<shortCommitId>_<yyMMDD>_debug`
 - 已通过：`:app:assembleDebug`、`:app:lintDebug`
 - 已在 OPPO `PHY110`（Android 17 / SDK 37）真机安装并验证能冷启动
 - **尚未在车旁验证完整链路**（等待本次去车边调试）
@@ -86,7 +86,7 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
     `com.geely.snc.digitalkey.sysble.scan.SysBleScanImpl`
   - 扫描周期约：20 秒扫描 → 停 7 秒 → 再扫
   - 过程中尝试绑定 OPPO 系统数字钥匙服务 `com.oplus.cardigitalkey`，并出现 `Register config to mi failure!`（OPPO 上非小米路径，未阻止 BLE 扫描）
-- 后台服务的启动日志显示：当调用方处于 `FGS` 状态时，系统允许启动该前台服务（`code:PROC_STATE_FGS`）。这是本 App 自己作为前台服务时调用 `startForegroundService` 的依据，但**普通第三方 UID 尚未实测**，是车边第一验证项。
+- 后台服务的启动日志显示：当调用方处于 `FGS` 状态时，系统允许启动该前台服务（`code:PROC_STATE_FGS`）。本 App 的 `WakeService` 现已改为普通 Service（无前台通知），从后台（含 1×1 悬浮窗 `floatWindow` 状态）启动领克 FGS 是否被 Android 12+ 放行，需实车验证。
 
 ### 3.3 车机 BLE 名称
 
@@ -153,10 +153,13 @@ DigitalKeyBgService isForeground=true types=0x10
 
 | 文件 | 作用 |
 | --- | --- |
-| `MainActivity.kt` | 授权、选择车机、显示状态、启动/停止检测 |
-| `WakeService.kt` | 前台服务：BLE 扫描 → 唤醒领克 App |
+| `MainActivity.kt` | 授权、选择车机、显示状态、启动/停止检测、保活设置与最近任务隐藏 |
+| `WakeService.kt` | 普通 Service（`START_STICKY`，无前台通知）：BLE 扫描 → 唤醒领克 App；运行期间挂载 1×1 悬浮窗 |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` 启动领克 `MiuiService` |
-| `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录） |
+| `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（`SYSTEM_ALERT_WINDOW`） |
+| `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
+| `WakeTileService.kt` | 快捷设置磁贴开关 |
+| `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
 | `WakeState.kt` | 运行状态、最近信号、最近唤醒结果 |
 
 ### 选择车机
@@ -175,7 +178,7 @@ DigitalKeyBgService isForeground=true types=0x10
 
 ### 后台检测 / 唤醒
 
-- `WakeService` 是 `connectedDevice` 类型前台服务
+- `WakeService` 是普通 Service（`START_STICKY`，无前台通知）；Android 8+ 后台执行限制可能停止它，需客户端/保活手段配合
 - 扫描使用 `SCAN_MODE_BALANCED`
 - `ScanFilter` 同时加入：
   - 名称过滤：`setDeviceName(car_name)`（用于地址轮换）
@@ -196,9 +199,20 @@ startForegroundService(intent)
   - 2 分钟后自动恢复扫描
 - 扫描回调发现新地址时会把保存的 `car_address` 更新为新地址（兼容 RPA）
 - 后台检测状态记录（持久化）：
-  - `WakeService` 进入运行后写 `monitoring = true`，停止/销毁/启动失败时写 `false`
-  - 退出或被杀时记录为运行中 → 下次自动恢复（`START_STICKY` 重建或 `MainActivity.onResume()` 拉起）
+  - `WakeService` 进入运行后写 `monitoring = true`；用户停止、未选车机、缺蓝牙权限、启动失败时写 `false`
+  - 系统回收/销毁 Service 时**不**改写记录，保持“运行中”以便下次恢复（`START_STICKY` 重建或 `MainActivity.onResume()` 拉起）
   - 记录为已停止，或没有该记录（从未开启过）→ 不自动启用
+
+### 保活与最近任务
+
+- 后台检测状态记录：`Prefs.monitoring`（`true`/`false`/无记录），只有 `true` 才自动恢复；
+- 1×1 透明悬浮窗：`KeepAliveOverlay` 在 `WakeService` 运行期间挂载（`TYPE_APPLICATION_OVERLAY`、1×1、`alpha=0`、不可触摸/焦点），服务销毁时移除；
+- 开机恢复：`BootReceiver` 监听 `BOOT_COMPLETED`，仅在 `monitoring == true` 且已选车机时尝试启动 `WakeService`；
+- 快捷设置磁贴：`WakeTileService`，点击切换后台检测；无 BLE 权限或未选车机时打开主界面；
+- 保活设置引导：界面提供悬浮窗授权、忽略电池优化、允许自启动（打开应用详情）、最近任务锁定说明；
+- 最近任务隐藏：`exclude_from_recents`，对 `ActivityManager.appTasks` 调用 `setExcludeFromRecents(true/false)`；提示先锁定最近任务再隐藏；
+- 不使用无障碍；
+- 注意：1×1 悬浮窗会触发 Android 系统（`com.android.server.wm.AlertWindowNotification`）显示“正在其他应用的上层显示内容”提示，这不是本 App 的常驻通知，可在系统通知设置中单独关闭。
 
 ### 权限
 
@@ -206,9 +220,9 @@ startForegroundService(intent)
 
 - `BLUETOOTH_SCAN`（`usesPermissionFlags="neverForLocation"`）
 - `BLUETOOTH_CONNECT`
-- `POST_NOTIFICATIONS`（Android 13+，可选；不授予不影响 BLE）
-- `FOREGROUND_SERVICE`
-- `FOREGROUND_SERVICE_CONNECTED_DEVICE`
+- `RECEIVE_BOOT_COMPLETED`（开机恢复）
+- `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`（忽略电池优化引导）
+- `SYSTEM_ALERT_WINDOW`（1×1 悬浮窗保活，需用户手动授权）
 - `<queries><package android:name="com.lynkco.customer" /></queries>`
 
 ## 5. 构建与安装
@@ -274,7 +288,7 @@ cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
 启动：
 
 ```bash
-"$ADB" shell am start -W -n io.github.zcteo.lynkwake/.MainActivity
+"$ADB" shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake.MainActivity
 ```
 
 ## 6. 车边调试步骤（按顺序）
@@ -363,7 +377,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - 确认 `BLUETOOTH_SCAN` 权限已授予：
 
 ```bash
-"$ADB" shell dumpsys package io.github.zcteo.lynkwake | grep -E 'BLUETOOTH_SCAN|BLUETOOTH_CONNECT|granted='
+"$ADB" shell dumpsys package io.github.zcteo.lynkwake.debug | grep -E 'BLUETOOTH_SCAN|BLUETOOTH_CONNECT|granted='
 ```
 
 - 如果 `ScanFilter` 按名称/地址过滤导致收不到（某些 ROM 对 scan response 过滤不一致），可改为空 filter 扫描并在回调里按 `scanRecord.deviceName` 匹配；这是下一步可改点。
@@ -376,7 +390,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 "$ADB" logcat -d -v time | grep -iE 'ForegroundServiceStartNotAllowed|SecurityException|Background start|lynkwake|MiuiService' | tail -100
 ```
 
-- 若是 `ForegroundServiceStartNotAllowedException`：确认我们的 `WakeService` 是前台服务；检查 OPPO 对后台启动的限制；
+- 若是 `ForegroundServiceStartNotAllowedException`：本 App 的 `WakeService` 已改为普通 Service（无前台通知）；从后台启动领克 FGS 可能被 Android 12+ 限制，先看 1×1 悬浮窗是否让进程处于 `floatWindow` 状态并放行，必要时实车验证/调整方案；
 - 若是 `SecurityException` / `Permission Denial`：检查领克 `MiuiService` 是否仍为 exported、是否新增了权限；
 - 如果 `startForegroundService` 失败但 `startService` 也失败，考虑：
   - 让用户手动打开一次领克 App；
@@ -417,6 +431,15 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - [ ] 领克 App 升级后 `MiuiService` 包名/类名/action/exported 是否变化
 - [ ] 不同手机 ROM（小米/华为/OPPO/vivo/三星）后台 FGS 限制
 - [ ] 电量与 `WAKE_COOLDOWN_MS` 的平衡（当前 120 秒）
+- [ ] 开机后自动恢复（依赖 ColorOS 自启动开关；Android 15 对 `BOOT_COMPLETED` 启动 FGS 有额外限制，需真机验证）
+- [ ] 1×1 悬浮窗实际保活收益（PHY110 已确认窗口存在：`ty=APPLICATION_OVERLAY`、1×1、`alpha=0.0`；长时间息屏待验证）
+- [ ] 快捷设置磁贴（PHY110 已用 `adb shell cmd statusbar click-tile` 验证可切换后台检测）
+- [ ] 最近任务隐藏与锁定并存（隐藏后 ColorOS 是否还能锁定卡片；当前默认关闭）
+- [ ] `WakeService` 改为普通 Service 后更长时间/息屏后台是否存活（PHY110 已测后台约 95 秒存活、悬浮窗正常、无本应用常驻通知）
+- [ ] `BootReceiver` 用 `startService` 能否在开机后恢复（未重启手机验证；Android 8+ 后台执行限制/ColorOS 自启动需实测）
+- [ ] `WakeTileService` 用 `startService` 能否恢复（PHY110 后台存活时 `cmd statusbar click-tile` 成功；进程被杀/force-stop 场景未验证）
+- [ ] 后台命中车机时从普通 Service 启动领克 `MiuiService` FGS 是否被 Android 12+ 拦截（未实车验证）
+- [ ] 1×1 悬浮窗触发系统「正在其他应用的上层显示内容」提示（已在本机确认，非本应用通知）
 
 ## 9. 下一步可调参数/代码点
 
@@ -429,7 +452,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 
 ## 10. 版本管理
 
-- **未正式发布前保持 `versionCode = 1` / `versionName = "0.1.0"`**
+- **未正式发布前保持 `versionCode = 1` / 基础 `versionName = "0.1.0"`**（`versionName` 自动追加 `_shortCommitId_yyMMDD`，debug 再追加 `_debug`）
 - 每次车边调试若需覆盖安装，用：
   ```bash
   adb.exe install -r 'C:\temp\lynk-wake-app-debug.apk'

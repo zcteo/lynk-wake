@@ -2,10 +2,6 @@ package io.github.zcteo.lynkwake
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -19,8 +15,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
-import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -49,7 +43,6 @@ class WakeService : Service() {
                 handler.postDelayed(this, remaining)
             } else {
                 WakeState.status = "等待车机信号"
-                updateNotification()
                 startScan()
             }
         }
@@ -61,13 +54,11 @@ class WakeService : Service() {
             when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                 BluetoothAdapter.STATE_ON -> {
                     WakeState.status = "等待车机信号"
-                    updateNotification()
                     scheduleScan()
                 }
                 BluetoothAdapter.STATE_OFF -> {
                     stopScan()
                     WakeState.status = "蓝牙已关闭"
-                    updateNotification()
                 }
             }
         }
@@ -75,7 +66,6 @@ class WakeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(btStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -108,24 +98,11 @@ class WakeService : Service() {
             return START_NOT_STICKY
         }
 
-        try {
-            startForeground(
-                NOTICE_ID,
-                buildNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            )
-        } catch (e: Exception) {
-            Prefs.setMonitoring(this, false)
-            WakeState.status = "前台服务启动失败：${e.message ?: e.javaClass.simpleName}"
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         Prefs.setMonitoring(this, true)
         WakeState.running = true
+        KeepAliveOverlay.attach(this)
         if (!scanning) {
             WakeState.status = "等待车机信号"
-            updateNotification()
             scheduleScan()
         }
         return START_STICKY
@@ -154,7 +131,6 @@ class WakeService : Service() {
         ) {
             Prefs.setMonitoring(this, false)
             WakeState.status = "缺少蓝牙权限"
-            updateNotification()
             stopSelf()
             return
         }
@@ -162,7 +138,6 @@ class WakeService : Service() {
         val adapter = manager?.adapter
         if (adapter == null || !adapter.isEnabled) {
             WakeState.status = "蓝牙未开启"
-            updateNotification()
             return
         }
 
@@ -173,7 +148,6 @@ class WakeService : Service() {
         }
         if (leScanner == null) {
             WakeState.status = "BLE 扫描不可用，5 秒后重试"
-            updateNotification()
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
             return
         }
@@ -203,7 +177,6 @@ class WakeService : Service() {
                     scanCallback = null
                     WakeState.scanning = false
                     WakeState.status = "扫描失败（$errorCode），5 秒后重试"
-                    updateNotification()
                     handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
                 }
             }
@@ -216,10 +189,8 @@ class WakeService : Service() {
             scanning = true
             WakeState.scanning = true
             WakeState.status = "等待车机信号"
-            updateNotification()
         } catch (e: Exception) {
             WakeState.status = "启动扫描失败：${e.message ?: e.javaClass.simpleName}"
-            updateNotification()
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
         }
     }
@@ -246,7 +217,6 @@ class WakeService : Service() {
 
         if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WAKE_COOLDOWN_MS) {
             WakeState.status = "已发现车机 ${result.rssi} dBm"
-            updateNotification()
             return
         }
 
@@ -255,7 +225,6 @@ class WakeService : Service() {
         pauseUntil = now + WAKE_COOLDOWN_MS
         stopScan()
         WakeState.status = "已唤醒领克 App，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
-        updateNotification()
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
     }
@@ -281,54 +250,8 @@ class WakeService : Service() {
         handler.removeCallbacks(resumeScan)
     }
 
-    private fun createChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "领克唤醒监测",
-            NotificationManager.IMPORTANCE_LOW
-        )
-        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
-    }
-
-    private fun buildNotification(): Notification {
-        val open = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stop = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, WakeService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stopAction = Notification.Action.Builder(
-            Icon.createWithResource(this, R.drawable.ic_notification),
-            "停止",
-            stop
-        ).build()
-
-        return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("领克唤醒")
-            .setContentText(WakeState.status.ifEmpty { "等待车机信号" })
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .addAction(stopAction)
-            .build()
-    }
-
-    private fun updateNotification() {
-        if (!WakeState.running) return
-        try {
-            getSystemService(NotificationManager::class.java)?.notify(NOTICE_ID, buildNotification())
-        } catch (_: Exception) {
-        }
-    }
-
     override fun onDestroy() {
+        KeepAliveOverlay.detach(this)
         stopScan()
         handler.removeCallbacksAndMessages(null)
         if (receiverRegistered) {
@@ -338,7 +261,6 @@ class WakeService : Service() {
             }
             receiverRegistered = false
         }
-        Prefs.setMonitoring(this, false)
         WakeState.running = false
         WakeState.scanning = false
         WakeState.status = "已停止"
@@ -347,8 +269,6 @@ class WakeService : Service() {
 
     companion object {
         const val ACTION_STOP = "io.github.zcteo.lynkwake.STOP"
-        private const val CHANNEL_ID = "lynk_wake"
-        private const val NOTICE_ID = 1001
         private const val WAKE_COOLDOWN_MS = 120_000L
     }
 }
