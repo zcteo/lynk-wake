@@ -94,7 +94,15 @@ class WakeService : Service() {
             return START_NOT_STICKY
         }
 
+        // 系统（START_STICKY）重建服务时 intent 为 null：只有上次是运行中才自动恢复
+        if (intent == null && Prefs.monitoringState(this) != true) {
+            WakeState.status = "未开启后台检测"
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (Prefs.name(this).isEmpty() && Prefs.address(this).isEmpty()) {
+            Prefs.setMonitoring(this, false)
             WakeState.status = "未选择车机"
             stopSelf()
             return START_NOT_STICKY
@@ -107,11 +115,13 @@ class WakeService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             )
         } catch (e: Exception) {
+            Prefs.setMonitoring(this, false)
             WakeState.status = "前台服务启动失败：${e.message ?: e.javaClass.simpleName}"
             stopSelf()
             return START_NOT_STICKY
         }
 
+        Prefs.setMonitoring(this, true)
         WakeState.running = true
         if (!scanning) {
             WakeState.status = "等待车机信号"
@@ -328,6 +338,7 @@ class WakeService : Service() {
             }
             receiverRegistered = false
         }
+        Prefs.setMonitoring(this, false)
         WakeState.running = false
         WakeState.scanning = false
         WakeState.status = "已停止"

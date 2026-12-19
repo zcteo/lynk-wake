@@ -156,7 +156,7 @@ DigitalKeyBgService isForeground=true types=0x10
 | `MainActivity.kt` | 授权、选择车机、显示状态、启动/停止检测 |
 | `WakeService.kt` | 前台服务：BLE 扫描 → 唤醒领克 App |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` 启动领克 `MiuiService` |
-| `Prefs.kt` | `car_name`、`car_address`、`monitoring` |
+| `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录） |
 | `WakeState.kt` | 运行状态、最近信号、最近唤醒结果 |
 
 ### 选择车机
@@ -195,6 +195,10 @@ startForegroundService(intent)
   - 暂停扫描 2 分钟（`WAKE_COOLDOWN_MS = 120_000L`），降低耗电和重复唤醒
   - 2 分钟后自动恢复扫描
 - 扫描回调发现新地址时会把保存的 `car_address` 更新为新地址（兼容 RPA）
+- 后台检测状态记录（持久化）：
+  - `WakeService` 进入运行后写 `monitoring = true`，停止/销毁/启动失败时写 `false`
+  - 退出或被杀时记录为运行中 → 下次自动恢复（`START_STICKY` 重建或 `MainActivity.onResume()` 拉起）
+  - 记录为已停止，或没有该记录（从未开启过）→ 不自动启用
 
 ### 权限
 

@@ -143,9 +143,6 @@ class MainActivity : Activity() {
 
         detailView = textView("", 14f, Color.DKGRAY)
         root.addView(detailView, matchWidth().apply { topMargin = dp(6) })
-
-        val bluetoothButton = primaryButton("打开蓝牙设置") { openBluetoothSettings() }
-        root.addView(bluetoothButton, matchWidth().apply { topMargin = dp(14) })
     }
 
     override fun onResume() {
@@ -168,7 +165,8 @@ class MainActivity : Activity() {
     }
 
     private fun maybeRestoreMonitoring() {
-        if (!Prefs.monitoring(this) || WakeState.running) return
+        // 只有明确记录为“运行中”才自动恢复；无记录或已停止都不启用
+        if (Prefs.monitoringState(this) != true || WakeState.running) return
         if (!hasPermissions() || noCarSelected()) return
         if (!isBluetoothEnabled()) return
         try {
@@ -264,7 +262,7 @@ class MainActivity : Activity() {
                 val entry = matches.entries.first()
                 Prefs.setName(this, entry.key)
                 Prefs.setAddress(this, entry.value)
-                toast("已选择 ${entry.key}（尾号 ${entry.value.takeLast(5)}）")
+                toast("已选择 ${entry.key}")
                 refreshUi()
             }
             else -> toast("检测到多台领克车机：${matches.keys.joinToString("、")}，请只连接本车钥匙后重试。")
@@ -378,7 +376,7 @@ class MainActivity : Activity() {
             }
             val marker = if (name.equals(selectedName, ignoreCase = true)) "✓ " else ""
             val button = Button(this).apply {
-                text = "$marker$name\n${address.takeLast(5)} · ${result.rssi} dBm"
+                text = "$marker$name  ${result.rssi} dBm"
                 isAllCaps = false
                 textSize = 14f
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -403,7 +401,7 @@ class MainActivity : Activity() {
         Prefs.setName(this, name)
         Prefs.setAddress(this, address)
         stopSelectionScan()
-        toast("已选择 $name（尾号 ${address.takeLast(5)}）")
+        toast("已选择 $name")
         refreshUi()
     }
 
@@ -431,7 +429,7 @@ class MainActivity : Activity() {
         val address = Prefs.address(this)
         addressView.text = when {
             name.isNotEmpty() && address.isNotEmpty() ->
-                "当前车机：$name · 尾号 ${address.takeLast(5)}"
+                "当前车机：$name"
             address.isNotEmpty() -> "当前车机：$address"
             else -> "当前车机：未选择"
         }
