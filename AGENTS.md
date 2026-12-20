@@ -27,7 +27,7 @@
 
 - 项目目录：`/home/zzc/open/lynk-wake`
 - 语言：Kotlin
-- `namespace` / `applicationId`：`io.github.zcteo.lynkwake`（debug/release 同包名；debug 仅 `versionName` 追加 `_debug`）
+- `namespace` / `applicationId`：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"` → 实际包名 `io.github.zcteo.lynkwake.debug`；debug 同时追加 `versionName` 后缀 `_debug`）
 - 应用名：`领克唤醒`（debug 构建使用橙色启动图标，`app/src/debug/res/drawable/ic_launcher.xml` 覆盖主图标）
 - minSdk 31 / targetSdk 35 / compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
@@ -106,7 +106,7 @@ app/build/outputs/apk/debug/app-debug.apk
 ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
 "$ADB" install -r 'C:\temp\lynk-wake-app-debug.apk'
-"$ADB" shell am start -W -n io.github.zcteo.lynkwake/io.github.zcteo.lynkwake.MainActivity
+"$ADB" shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake.MainActivity
 ```
 
 ### 5.4 真机验收要求
@@ -211,7 +211,7 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 | `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
 | `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
-| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败） |
+| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败）、持久化最近 100 条信号/唤醒日志（SharedPreferences） |
 | `AndroidManifest.xml` | BLE/开机/电池优化/悬浮窗权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
 | `docs/HANDOFF.md` | 交接、构建环境、车边调试步骤、排障、待验证清单 |
 | `docs/BACKGROUND.md` | 参考项目与真机 adb 证据 |
@@ -225,7 +225,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 "$ADB" devices -l
 
 # 本应用版本
-"$ADB" shell dumpsys package io.github.zcteo.lynkwake | grep -E 'versionName|versionCode'
+"$ADB" shell dumpsys package io.github.zcteo.lynkwake.debug | grep -E 'versionName|versionCode'
 
 # 领克进程/服务
 "$ADB" shell 'ps -A | grep -i lynkco'

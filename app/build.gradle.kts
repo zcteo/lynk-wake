@@ -69,6 +69,7 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".debug"
             versionNameSuffix = "_debug"
         }
         release {

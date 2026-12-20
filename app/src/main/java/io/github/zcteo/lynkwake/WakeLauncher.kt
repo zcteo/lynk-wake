@@ -25,7 +25,7 @@ object WakeLauncher {
             try {
                 context.startService(intent)
             } catch (fallback: Exception) {
-                finishResult(source, false, onResult)
+                finishResult(context, source, false, onResult)
                 return
             }
         }
@@ -33,14 +33,18 @@ object WakeLauncher {
     }
 
     private fun finishResult(
+        context: Context,
         source: String,
         success: Boolean,
         onResult: ((Boolean, String) -> Unit)?
     ) {
         val message = if (success) "唤醒成功" else "唤醒失败"
-        WakeState.lastWakeAt = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        val result = "$source：${if (success) "成功" else "失败"}"
+        WakeState.lastWakeAt = now
         WakeState.lastWakeSuccess = success
-        WakeState.lastWakeResult = "$source：${if (success) "成功" else "失败"}"
+        WakeState.lastWakeResult = result
+        WakeState.addWakeLog(context, now, source, success, result)
         onResult?.invoke(success, message)
     }
 
@@ -67,7 +71,7 @@ object WakeLauncher {
                 context.unbindService(connection)
             } catch (_: Exception) {
             }
-            finishResult(source, success, onResult)
+            finishResult(context, source, success, onResult)
         }
 
         connection = object : ServiceConnection {

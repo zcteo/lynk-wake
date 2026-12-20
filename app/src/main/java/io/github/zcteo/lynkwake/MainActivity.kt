@@ -49,6 +49,9 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var wakeOutcomeView: TextView
     private lateinit var detailView: TextView
+    private lateinit var signalLogView: TextView
+    private lateinit var wakeLogView: TextView
+    private lateinit var bluetoothView: TextView
     private lateinit var deviceList: LinearLayout
     private lateinit var scanButton: Button
     private lateinit var toggleButton: Button
@@ -84,6 +87,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WakeState.load(this)
         window.setDecorFitsSystemWindows(false)
 
         val scroll = ScrollView(this).apply {
@@ -157,6 +161,13 @@ class MainActivity : Activity() {
 
         detailView = textView("", 14f, Color.DKGRAY)
         root.addView(detailView, matchWidth().apply { topMargin = dp(6) })
+
+        signalLogView = logRowView { showSignalLogs() }
+        root.addView(signalLogView, matchWidth())
+        wakeLogView = logRowView { showWakeLogs() }
+        root.addView(wakeLogView, matchWidth())
+        bluetoothView = textView("", 14f, Color.DKGRAY)
+        root.addView(bluetoothView, matchWidth().apply { topMargin = dp(2) })
 
         root.addView(
             textView("保活设置", 16f, Color.BLACK, true)
@@ -695,24 +706,68 @@ class MainActivity : Activity() {
             }
         }
 
-        val lines = ArrayList<String>()
-        lines.add("后台检测：${if (WakeState.running) "运行中" else "已停止"}")
-        if (WakeState.lastSeenAt > 0L) {
-            val seconds = ((System.currentTimeMillis() - WakeState.lastSeenAt) / 1000L)
-                .coerceAtLeast(0L)
-            lines.add("最近车机信号：${seconds} 秒前（${WakeState.lastRssi} dBm）")
+        detailView.text = "后台检测：${if (WakeState.running) "运行中" else "已停止"}"
+
+        signalLogView.text = if (WakeState.lastSeenAt > 0L) {
+            val ago = formatRelativeTime(System.currentTimeMillis() - WakeState.lastSeenAt)
+            "最近车机信号：$ago（${WakeState.lastRssi} dBm）›"
         } else {
-            lines.add("最近车机信号：暂无")
+            "最近车机信号：暂无 ›"
         }
-        if (WakeState.lastWakeAt > 0L) {
+
+        wakeLogView.text = if (WakeState.lastWakeAt > 0L) {
             val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                 .format(Date(WakeState.lastWakeAt))
-            lines.add("最近唤醒：$time · ${WakeState.lastWakeResult.ifEmpty { "无结果" }}")
+            "最近唤醒：$time · ${WakeState.lastWakeResult.ifEmpty { "无结果" }} ›"
         } else {
-            lines.add("最近唤醒：暂无")
+            "最近唤醒：暂无 ›"
         }
-        lines.add("蓝牙：${if (isBluetoothEnabled()) "已开启" else "未开启"}")
-        detailView.text = lines.joinToString("\n")
+
+        bluetoothView.text = "蓝牙：${if (isBluetoothEnabled()) "已开启" else "未开启"}"
+    }
+
+    private fun formatRelativeTime(elapsedMs: Long): String {
+        val seconds = (elapsedMs / 1000L).coerceAtLeast(0L)
+        return when {
+            seconds < 60L -> "${seconds} 秒前"
+            seconds < 3600L -> "${seconds / 60L} 分钟前"
+            seconds < 86400L -> "${seconds / 3600L} 小时前"
+            else -> "${seconds / 86400L} 天前"
+        }
+    }
+
+    private fun showSignalLogs() {
+        val logs = WakeState.signalLogs()
+        val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        val message = if (logs.isEmpty()) {
+            "暂无记录"
+        } else {
+            logs.asReversed().joinToString("\n") {
+                "${format.format(Date(it.time))}  ${it.rssi} dBm"
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("最近车机信号日志（${logs.size}）")
+            .setMessage(message)
+            .setPositiveButton("关闭", null)
+            .show()
+    }
+
+    private fun showWakeLogs() {
+        val logs = WakeState.wakeLogs()
+        val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        val message = if (logs.isEmpty()) {
+            "暂无记录"
+        } else {
+            logs.asReversed().joinToString("\n") {
+                "${format.format(Date(it.time))}  ${it.result}"
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("最近唤醒日志（${logs.size}）")
+            .setMessage(message)
+            .setPositiveButton("关闭", null)
+            .show()
     }
 
     private fun adapter(): BluetoothAdapter? =
@@ -761,6 +816,12 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    private fun logRowView(onClick: () -> Unit): TextView =
+        textView("", 14f, Color.parseColor("#1F6FEB")).apply {
+            setPadding(0, dp(6), 0, dp(6))
+            setOnClickListener { onClick() }
+        }
 
     private fun textView(
         text: String,

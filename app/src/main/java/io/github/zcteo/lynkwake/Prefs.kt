@@ -8,6 +8,8 @@ object Prefs {
     private const val KEY_NAME = "car_name"
     private const val KEY_MONITORING = "monitoring"
     private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
+    private const val KEY_SIGNAL_LOGS = "signal_logs"
+    private const val KEY_WAKE_LOGS = "wake_logs"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -52,5 +54,19 @@ object Prefs {
 
     fun setExcludeFromRecents(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXCLUDE_FROM_RECENTS, enabled).apply()
+    }
+
+    fun signalLogsRaw(context: Context): String =
+        prefs(context).getString(KEY_SIGNAL_LOGS, "").orEmpty()
+
+    fun setSignalLogsRaw(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_SIGNAL_LOGS, value).apply()
+    }
+
+    fun wakeLogsRaw(context: Context): String =
+        prefs(context).getString(KEY_WAKE_LOGS, "").orEmpty()
+
+    fun setWakeLogsRaw(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_WAKE_LOGS, value).apply()
     }
 }

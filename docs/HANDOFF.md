@@ -31,7 +31,7 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 ## 2. 当前状态（2026-12-19）
 
 - 项目目录：`/home/zzc/open/lynk-wake`
-- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug/release 同包名；debug 仅 `versionName` 追加 `_debug`，并使用橙色图标）
+- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"` → `io.github.zcteo.lynkwake.debug`，可覆盖/共存 release；debug 追加 `versionName` 后缀 `_debug` 并使用橙色图标）
 - 应用名：`领克唤醒`
 - Kotlin，minSdk 31，targetSdk 35，compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
@@ -161,7 +161,7 @@ DigitalKeyBgService isForeground=true types=0x10
 | `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
 | `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
-| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果 |
+| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果；SharedPreferences 持久化最近 100 条信号/唤醒日志（点击界面可查看） |
 
 ### 选择车机
 
@@ -291,7 +291,7 @@ cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
 启动：
 
 ```bash
-"$ADB" shell am start -W -n io.github.zcteo.lynkwake/io.github.zcteo.lynkwake.MainActivity
+"$ADB" shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake.MainActivity
 ```
 
 ## 6. 车边调试步骤（按顺序）
@@ -380,7 +380,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - 确认 `BLUETOOTH_SCAN` 权限已授予：
 
 ```bash
-"$ADB" shell dumpsys package io.github.zcteo.lynkwake | grep -E 'BLUETOOTH_SCAN|BLUETOOTH_CONNECT|granted='
+"$ADB" shell dumpsys package io.github.zcteo.lynkwake.debug | grep -E 'BLUETOOTH_SCAN|BLUETOOTH_CONNECT|granted='
 ```
 
 - 如果 `ScanFilter` 按名称/地址过滤导致收不到（某些 ROM 对 scan response 过滤不一致），可改为空 filter 扫描并在回调里按 `scanRecord.deviceName` 匹配；这是下一步可改点。

@@ -66,6 +66,7 @@ class WakeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        WakeState.load(this)
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(btStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -212,8 +213,10 @@ class WakeService : Service() {
         } catch (_: SecurityException) {
         }
         val now = SystemClock.elapsedRealtime()
-        WakeState.lastSeenAt = System.currentTimeMillis()
+        val wallNow = System.currentTimeMillis()
+        WakeState.lastSeenAt = wallNow
         WakeState.lastRssi = result.rssi
+        WakeState.addSignalLog(this, wallNow, result.rssi)
 
         if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WAKE_COOLDOWN_MS) {
             WakeState.status = "已发现车机 ${result.rssi} dBm"

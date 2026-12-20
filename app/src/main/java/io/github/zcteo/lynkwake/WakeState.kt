@@ -1,6 +1,17 @@
 package io.github.zcteo.lynkwake
 
+import android.content.Context
+import java.util.ArrayDeque
+
 object WakeState {
+    data class SignalLog(val time: Long, val rssi: Int)
+    data class WakeLog(val time: Long, val source: String, val success: Boolean, val result: String)
+
+    private const val MAX_LOGS = 100
+    private val signalLogList = ArrayDeque<SignalLog>()
+    private val wakeLogList = ArrayDeque<WakeLog>()
+    private var initialized = false
+
     @Volatile var running: Boolean = false
     @Volatile var scanning: Boolean = false
     @Volatile var status: String = "未启动"
@@ -9,4 +20,81 @@ object WakeState {
     @Volatile var lastWakeAt: Long = 0L
     @Volatile var lastWakeResult: String = ""
     @Volatile var lastWakeSuccess: Boolean? = null
+
+    fun load(context: Context) {
+        synchronized(this) {
+            if (initialized) return
+            initialized = true
+            val appContext = context.applicationContext
+            signalLogList.clear()
+            for (line in Prefs.signalLogsRaw(appContext).lineSequence()) {
+                if (line.isBlank()) continue
+                val parts = line.split('|', limit = 2)
+                if (parts.size != 2) continue
+                val time = parts[0].toLongOrNull() ?: continue
+                val rssi = parts[1].toIntOrNull() ?: continue
+                signalLogList.addLast(SignalLog(time, rssi))
+            }
+            while (signalLogList.size > MAX_LOGS) signalLogList.removeFirst()
+
+            wakeLogList.clear()
+            for (line in Prefs.wakeLogsRaw(appContext).lineSequence()) {
+                if (line.isBlank()) continue
+                val parts = line.split('|', limit = 4)
+                if (parts.size != 4) continue
+                val time = parts[0].toLongOrNull() ?: continue
+                val success = when (parts[2]) {
+                    "1" -> true
+                    "0" -> false
+                    else -> continue
+                }
+                wakeLogList.addLast(WakeLog(time, parts[1], success, parts[3]))
+            }
+            while (wakeLogList.size > MAX_LOGS) wakeLogList.removeFirst()
+
+            signalLogList.lastOrNull()?.let {
+                if (lastSeenAt == 0L) {
+                    lastSeenAt = it.time
+                    lastRssi = it.rssi
+                }
+            }
+            wakeLogList.lastOrNull()?.let {
+                if (lastWakeAt == 0L) {
+                    lastWakeAt = it.time
+                    lastWakeResult = it.result
+                    lastWakeSuccess = it.success
+                }
+            }
+        }
+    }
+
+    fun addSignalLog(context: Context, time: Long, rssi: Int) {
+        load(context)
+        val appContext = context.applicationContext
+        synchronized(this) {
+            if (signalLogList.size >= MAX_LOGS) signalLogList.removeFirst()
+            signalLogList.addLast(SignalLog(time, rssi))
+            Prefs.setSignalLogsRaw(
+                appContext,
+                signalLogList.joinToString("\n") { "${it.time}|${it.rssi}" }
+            )
+        }
+    }
+
+    fun signalLogs(): List<SignalLog> = synchronized(this) { signalLogList.toList() }
+
+    fun addWakeLog(context: Context, time: Long, source: String, success: Boolean, result: String) {
+        load(context)
+        val appContext = context.applicationContext
+        synchronized(this) {
+            if (wakeLogList.size >= MAX_LOGS) wakeLogList.removeFirst()
+            wakeLogList.addLast(WakeLog(time, source, success, result))
+            Prefs.setWakeLogsRaw(
+                appContext,
+                wakeLogList.joinToString("\n") { "${it.time}|${it.source}|${if (it.success) 1 else 0}|${it.result}" }
+            )
+        }
+    }
+
+    fun wakeLogs(): List<WakeLog> = synchronized(this) { wakeLogList.toList() }
 }
