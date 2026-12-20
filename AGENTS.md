@@ -31,8 +31,8 @@
 - 应用名：`领克唤醒`（debug 构建使用橙色启动图标，`app/src/debug/res/drawable/ic_launcher.xml` 覆盖主图标）
 - minSdk 31 / targetSdk 35 / compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
-- 当前版本：基础 `versionName = "0.1.0"` + 构建时自动追加 `_shortCommitId_yyMMDD`（release 如 `0.1.0_ef418e9_261220`，debug 再追加 `_debug` → `0.1.0_ef418e9_261220_debug`），`versionCode = 1`
-- **未正式发布前不要修改版本号**。
+- 当前版本：基础 `versionName = "0.1.1"` + 构建时自动追加 `_shortCommitId_yyMMDD`（release 如 `0.1.1_ef418e9_261220`，debug 再追加 `_debug` → `0.1.1_ef418e9_261220_debug`），`versionCode = 2`
+- `v0.1.0` 已发布；版本号仅在用户明确要求时修改。
 - 依赖保持最小；当前没有 AndroidX 依赖，不要无故引入。
 
 ## 4. 开发与提交流程（重要）
@@ -128,10 +128,10 @@ cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
 ### 5.6 GitHub Actions 自动发布
 
 - 工作流：`.github/workflows/release.yml`
-- 触发：推送 tag（`v*`）；工作流内再严格校验 tag 必须匹配 `vX.Y.Z`（如 `v0.1.0`）；
+- 触发：推送 tag（`v*`）；工作流内再严格校验 tag 必须匹配 `vX.Y.Z`（如 `v0.1.1`）；
 - 校验：去掉 `v` 后必须与 `app/build.gradle.kts` 的 `baseVersionName` 完全一致，否则工作流失败，不构建、不发布；
 - 构建：JDK 17 + Android SDK 36，执行 `:app:lintRelease :app:assembleRelease`，用 `RELEASE_KEYSTORE_BASE64` 解码出的 release keystore 签名；
-- 发布：创建 GitHub Release 并上传 `lynkwake-<versionName>.apk`（如 `lynkwake-0.1.0_<shortCommitId>_<yyMMDD>.apk`）；
+- 发布：创建 GitHub Release 并上传 `lynkwake-<versionName>.apk`（如 `lynkwake-0.1.1_<shortCommitId>_<yyMMDD>.apk`）；
 - 必需 Secrets：`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（均不提交到仓库）。
 
 ## 6. 已确认的关键技术事实（2026-12-19，领克 4.3.3 / OPPO PHY110 Android 17）

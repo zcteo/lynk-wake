@@ -42,10 +42,10 @@
 
 ## 发布
 
-- 推送形如 `v0.1.0` 的 tag 会触发 `.github/workflows/release.yml` 自动发布；
+- 推送形如 `v0.1.1` 的 tag 会触发 `.github/workflows/release.yml` 自动发布；
 - 去掉 `v` 后的版本号必须与 `app/build.gradle.kts` 中的 `baseVersionName` 一致，否则工作流直接失败，不会发布；
 - 需在 GitHub 仓库的 Actions secrets 中配置：`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；
-- 发布产物：GitHub Release 上的 `lynkwake-<versionName>.apk`（如 `lynkwake-0.1.0_<shortCommitId>_<yyMMDD>.apk`，已用 release keystore 签名）。
+- 发布产物：GitHub Release 上的 `lynkwake-<versionName>.apk`（如 `lynkwake-0.1.1_<shortCommitId>_<yyMMDD>.apk`，已用 release keystore 签名）。
 
 ## 文档
 
@@ -55,7 +55,7 @@
 
 ## 版本
 
-当前基础版本 `0.1.0`（versionCode 1），未正式发布；构建时 `versionName` 自动为 `0.1.0_<shortCommitId>_<yyMMDD>`（debug 追加 `_debug`，如 `0.1.0_ef418e9_261220_debug`）；发布前不要递增版本号。
+当前基础版本 `0.1.1`（versionCode 2）；`v0.1.0` 已发布。构建时 `versionName` 自动为 `0.1.1_<shortCommitId>_<yyMMDD>`（debug 追加 `_debug`，如 `0.1.1_ef418e9_261220_debug`）。
 
 ## 关键参数
 

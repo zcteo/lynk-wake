@@ -186,12 +186,12 @@ class MainActivity : Activity() {
         }
         root.addView(accessibilityButton, matchWidth().apply { topMargin = dp(6) })
 
-        overlayButton = primaryButton("普通悬浮窗保活（备用）：未授权（点击授权）") {
+        overlayButton = primaryButton("普通悬浮窗保活（备用）：未授权") {
             handleOverlayKeepAlive()
         }
         root.addView(overlayButton, matchWidth().apply { topMargin = dp(6) })
 
-        batteryButton = primaryButton("忽略电池优化：未开启（点击设置）") {
+        batteryButton = primaryButton("忽略电池优化：未开启") {
             handleBatteryOptimization()
         }
         root.addView(batteryButton, matchWidth().apply { topMargin = dp(6) })
@@ -328,7 +328,7 @@ class MainActivity : Activity() {
         overlayButton.text = if (Settings.canDrawOverlays(this)) {
             "普通悬浮窗保活（备用）：已授权"
         } else {
-            "普通悬浮窗保活（备用）：未授权（点击授权）"
+            "普通悬浮窗保活（备用）：未授权"
         }
         val powerManager = getSystemService(PowerManager::class.java)
         val ignoringBattery =
@@ -336,7 +336,7 @@ class MainActivity : Activity() {
         batteryButton.text = if (ignoringBattery) {
             "忽略电池优化：已开启"
         } else {
-            "忽略电池优化：未开启（点击设置）"
+            "忽略电池优化：未开启"
         }
         updatingKeepAliveUi = true
         hideRecentsCheck.isChecked = Prefs.excludeFromRecents(this)

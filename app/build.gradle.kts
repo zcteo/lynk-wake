@@ -42,7 +42,7 @@ fun gitShortCommitId(repoDir: File): String {
     }
 }
 
-val baseVersionName = "0.1.0"
+val baseVersionName = "0.1.1"
 val shortCommitId = gitShortCommitId(rootProject.projectDir)
 val buildDate = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd"))
 
@@ -80,7 +80,7 @@ android {
         applicationId = "io.github.zcteo.lynkwake"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         versionName = "${baseVersionName}_${shortCommitId}_${buildDate}"
     }
 

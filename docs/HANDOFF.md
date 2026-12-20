@@ -1,13 +1,13 @@
 # lynk-wake 交接与车边调试文档
 
-> 给换电脑后的新会话看。项目目前是**未发布原型**，基础版本保持 `0.1.0` / `versionCode 1`（`versionName` 构建时自动追加 `_shortCommitId_yyMMDD`，debug 再追加 `_debug`），未正式发布前不要改版本号。
+> 给换电脑后的新会话看。项目当前基础版本为 `0.1.1` / `versionCode 2`（`versionName` 构建时自动追加 `_shortCommitId_yyMMDD`，debug 再追加 `_debug`），`v0.1.0` 已发布。
 
 ## 0. 开发与提交流程（重要）
 
 - **未得到用户明确指令时，禁止私自提交代码（不要自动执行 `git commit`）**；
 - 用户明确要求提交时，在功能开发并验证完成后统一提交一次；
 - 提交时 commit message 使用**一句简短的中文**；
-- 未正式发布前保持 `versionCode = 1` / 基础 `versionName = "0.1.0"`；`versionName` 由构建脚本自动生成 `0.1.0_<shortCommitId>_<yyMMDD>`（debug 追加 `_debug`），不要手动改基础版本或递增 versionCode。
+- 当前保持 `versionCode = 2` / 基础 `versionName = "0.1.1"`；`versionName` 由构建脚本自动生成 `0.1.1_<shortCommitId>_<yyMMDD>`（debug 追加 `_debug`）；版本号仅在用户明确要求时修改。
 
 ## 1. 项目目标（只做这一件事）
 
@@ -35,7 +35,7 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 - 应用名：`领克唤醒`
 - Kotlin，minSdk 31，targetSdk 35，compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
-- 版本：基础 `0.1.0`（versionCode 1，未发布）；release `versionName = 0.1.0_<shortCommitId>_<yyMMDD>`，debug `versionName = 0.1.0_<shortCommitId>_<yyMMDD>_debug`
+- 版本：基础 `0.1.1`（versionCode 2）；release `versionName = 0.1.1_<shortCommitId>_<yyMMDD>`，debug `versionName = 0.1.1_<shortCommitId>_<yyMMDD>_debug`
 - 已通过：`:app:assembleDebug`、`:app:lintDebug`
 - 已在 OPPO `PHY110`（Android 17 / SDK 37）真机安装并验证能冷启动
 - **尚未在车旁验证完整链路**（等待本次去车边调试）
@@ -450,7 +450,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - 去掉 `v` 的版本必须等于 `app/build.gradle.kts` 的 `baseVersionName`，不一致即失败、不发布；
 - Secrets：`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；
 - release 本地/CI 签名环境变量：`RELEASE_KEYSTORE_PATH`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；未设置时为 unsigned；
-- 发布资产：`lynkwake-<versionName>.apk`（如 `lynkwake-0.1.0_<shortCommitId>_<yyMMDD>.apk`，GitHub Release）。
+- 发布资产：`lynkwake-<versionName>.apk`（如 `lynkwake-0.1.1_<shortCommitId>_<yyMMDD>.apk`，GitHub Release）。
 
 ## 9. 下一步可调参数/代码点
 
@@ -463,9 +463,9 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 
 ## 10. 版本管理
 
-- **未正式发布前保持 `versionCode = 1` / 基础 `versionName = "0.1.0"`**（`versionName` 自动追加 `_shortCommitId_yyMMDD`，debug 再追加 `_debug`）
+- **当前 `versionCode = 2` / 基础 `versionName = "0.1.1"`**（`versionName` 自动追加 `_shortCommitId_yyMMDD`，debug 再追加 `_debug`）；`v0.1.0` 已发布
 - 每次车边调试若需覆盖安装，用：
   ```bash
   adb.exe install -r 'C:\temp\lynk-wake-app-debug.apk'
   ```
-- 正式发布或需要区分迭代时再递增版本号。
+- 后续需要迭代时由用户明确要求再递增版本号。
