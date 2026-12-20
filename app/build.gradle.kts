@@ -42,7 +42,24 @@ fun gitShortCommitId(repoDir: File): String {
     }
 }
 
+fun versionCodeFromBaseVersion(versionName: String): Int {
+    val parts = versionName.split(".")
+    require(parts.size == 3) {
+        "baseVersionName must use major.minor.patch format: $versionName"
+    }
+    val (major, minor, patch) = parts.map { part ->
+        part.toIntOrNull() ?: throw IllegalArgumentException(
+            "Invalid version component '$part' in baseVersionName: $versionName"
+        )
+    }
+    require(minor in 0..99 && patch in 0..99) {
+        "minor and patch must be between 0 and 99: $versionName"
+    }
+    return major * 10000 + minor * 100 + patch
+}
+
 val baseVersionName = "0.1.1"
+val baseVersionCode = versionCodeFromBaseVersion(baseVersionName)
 val shortCommitId = gitShortCommitId(rootProject.projectDir)
 val buildDate = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd"))
 
@@ -80,7 +97,7 @@ android {
         applicationId = "io.github.zcteo.lynkwake"
         minSdk = 31
         targetSdk = 35
-        versionCode = 2
+        versionCode = baseVersionCode
         versionName = "${baseVersionName}_${shortCommitId}_${buildDate}"
     }
 
