@@ -40,6 +40,13 @@
 8. 保活设置：在应用内「保活设置」中依次完成“最近任务锁定 → 允许自启动 → 忽略电池优化 → 允许普通悬浮窗保活（1×1 透明窗口，备用）”；可选开启「无障碍保活」——开启后改用无障碍悬浮窗（不读取屏幕内容、不处理无障碍事件），不会出现系统“正在其他应用上层显示内容”提示，未开启时保持普通悬浮窗；支持开机恢复（仅上次为运行中时）、快捷设置磁贴开关，以及“在最近任务隐藏本应用”（建议先锁定再隐藏）。
 9. 后台检测服务不再发送常驻前台通知；开启 1×1 悬浮窗后，Android 12+/ColorOS 会显示系统级“正在其他应用的上层显示内容”提示，这不是本应用的通知，可在系统通知设置中单独关闭。
 
+## 发布
+
+- 推送形如 `v0.1.0` 的 tag 会触发 `.github/workflows/release.yml` 自动发布；
+- 去掉 `v` 后的版本号必须与 `app/build.gradle.kts` 中的 `baseVersionName` 一致，否则工作流直接失败，不会发布；
+- 需在 GitHub 仓库的 Actions secrets 中配置：`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；
+- 发布产物：GitHub Release 上的 `lynkwake-<versionName>.apk`（如 `lynkwake-0.1.0_<shortCommitId>_<yyMMDD>.apk`，已用 release keystore 签名）。
+
 ## 文档
 
 - [AGENTS.md](AGENTS.md)：给后续 Agent 的项目边界、构建/提交规范、关键结论

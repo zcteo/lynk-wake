@@ -119,10 +119,20 @@ cp app/build/outputs/apk/debug/app-debug.apk /mnt/c/temp/lynk-wake-app-debug.apk
   - 车边验证要单独记录（接近解锁、远离上锁、耗时、屏幕状态）。
 - 只有编译/日志而没有实车结果时，要明确写“未在实车验证”。
 
-### 5.5 签名（debug）
+### 5.5 签名（debug / release）
 
 - debug 构建固定使用仓库内 `keystore/lynk-wake-debug.jks`（`app/build.gradle.kts` 已配置），不要改回 `~/.android/debug.keystore`，否则后续无法覆盖安装；
 - 该共享 debug key 随仓库提交，仅用于调试，**不得用于正式发布**；release 签名材料（keystore、密码）不提交。
+- release 签名由环境变量提供：`RELEASE_KEYSTORE_PATH`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；未设置时 release 产物保持 unsigned。
+
+### 5.6 GitHub Actions 自动发布
+
+- 工作流：`.github/workflows/release.yml`
+- 触发：推送 tag（`v*`）；工作流内再严格校验 tag 必须匹配 `vX.Y.Z`（如 `v0.1.0`）；
+- 校验：去掉 `v` 后必须与 `app/build.gradle.kts` 的 `baseVersionName` 完全一致，否则工作流失败，不构建、不发布；
+- 构建：JDK 17 + Android SDK 36，执行 `:app:lintRelease :app:assembleRelease`，用 `RELEASE_KEYSTORE_BASE64` 解码出的 release keystore 签名；
+- 发布：创建 GitHub Release 并上传 `lynkwake-<versionName>.apk`（如 `lynkwake-0.1.0_<shortCommitId>_<yyMMDD>.apk`）；
+- 必需 Secrets：`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`（均不提交到仓库）。
 
 ## 6. 已确认的关键技术事实（2026-12-19，领克 4.3.3 / OPPO PHY110 Android 17）
 
@@ -213,6 +223,7 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 | `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
 | `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败）、持久化最近 100 条信号/唤醒日志（SharedPreferences） |
 | `AndroidManifest.xml` | BLE/开机/电池优化/悬浮窗权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
+| `.github/workflows/release.yml` | tag 触发自动发布（校验 tag 与 `baseVersionName`，签名、lint、创建 GitHub Release） |
 | `docs/HANDOFF.md` | 交接、构建环境、车边调试步骤、排障、待验证清单 |
 | `docs/BACKGROUND.md` | 参考项目与真机 adb 证据 |
 

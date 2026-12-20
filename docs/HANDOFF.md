@@ -444,6 +444,14 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - [ ] 后台命中车机时从普通 Service 启动领克 `MiuiService` FGS 是否被 Android 12+ 拦截（未实车验证）
 - [ ] 1×1 悬浮窗触发系统「正在其他应用的上层显示内容」提示（已在本机确认，非本应用通知）
 
+### 8.1 GitHub Release 自动发布
+
+- 工作流 `.github/workflows/release.yml`：tag 触发（`v*`），校验 `^v[0-9]+\.[0-9]+\.[0-9]+$`；
+- 去掉 `v` 的版本必须等于 `app/build.gradle.kts` 的 `baseVersionName`，不一致即失败、不发布；
+- Secrets：`RELEASE_KEYSTORE_BASE64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；
+- release 本地/CI 签名环境变量：`RELEASE_KEYSTORE_PATH`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`；未设置时为 unsigned；
+- 发布资产：`lynkwake-<versionName>.apk`（如 `lynkwake-0.1.0_<shortCommitId>_<yyMMDD>.apk`，GitHub Release）。
+
 ## 9. 下一步可调参数/代码点
 
 - `WakeService.WAKE_COOLDOWN_MS`：当前 `120_000L`（2 分钟）
