@@ -20,7 +20,7 @@ class WakeTileService : TileService() {
         super.onClick()
         if (WakeState.running) {
             Prefs.setMonitoring(this, false)
-            KeepAliveOverlay.detach(this)
+            KeepAliveOverlay.detach()
             stopService(Intent(this, WakeService::class.java))
             WakeState.running = false
             WakeState.scanning = false

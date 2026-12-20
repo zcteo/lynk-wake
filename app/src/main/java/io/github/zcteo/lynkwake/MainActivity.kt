@@ -1,6 +1,7 @@
 package io.github.zcteo.lynkwake
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
@@ -14,6 +15,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -28,6 +30,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
@@ -49,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var deviceList: LinearLayout
     private lateinit var scanButton: Button
     private lateinit var toggleButton: Button
+    private lateinit var accessibilityButton: Button
     private lateinit var overlayButton: Button
     private lateinit var batteryButton: Button
     private lateinit var hideRecentsCheck: CheckBox
@@ -160,13 +164,18 @@ class MainActivity : Activity() {
         )
         root.addView(
             textView(
-                "建议依次设置：最近任务锁定、允许自启动、忽略电池优化、允许悬浮窗保活（1×1 透明窗口，不使用无障碍）。",
+                "建议依次设置：最近任务锁定、允许自启动、忽略电池优化、普通悬浮窗保活（备用）。可选开启无障碍保活，开启后会改用无障碍悬浮窗，不显示系统悬浮窗提示；无障碍不读取屏幕内容。",
                 12f,
                 Color.GRAY
             ).apply { setPadding(0, dp(4), 0, dp(4)) }
         )
 
-        overlayButton = primaryButton("悬浮窗保活：未授权（点击授权）") {
+        accessibilityButton = primaryButton("无障碍保活（可选）：未开启") {
+            openAccessibilitySettings()
+        }
+        root.addView(accessibilityButton, matchWidth().apply { topMargin = dp(6) })
+
+        overlayButton = primaryButton("普通悬浮窗保活（备用）：未授权（点击授权）") {
             handleOverlayKeepAlive()
         }
         root.addView(overlayButton, matchWidth().apply { topMargin = dp(6) })
@@ -215,7 +224,7 @@ class MainActivity : Activity() {
         applyExcludeFromRecents()
         maybeRestoreMonitoring()
         if (WakeState.running || Prefs.monitoring(this)) {
-            KeepAliveOverlay.attach(this)
+            KeepAliveOverlay.sync(this)
         }
         updateKeepAliveUi()
     }
@@ -250,7 +259,7 @@ class MainActivity : Activity() {
     private fun toggleMonitoring() {
         if (WakeState.running || Prefs.monitoring(this)) {
             Prefs.setMonitoring(this, false)
-            KeepAliveOverlay.detach(this)
+            KeepAliveOverlay.detach()
             stopService(Intent(this, WakeService::class.java))
             WakeState.running = false
             WakeState.scanning = false
@@ -296,11 +305,19 @@ class MainActivity : Activity() {
     }
 
     private fun updateKeepAliveUi() {
-        if (!::overlayButton.isInitialized || !::batteryButton.isInitialized) return
-        overlayButton.text = if (Settings.canDrawOverlays(this)) {
-            "悬浮窗保活：已授权"
+        if (!::accessibilityButton.isInitialized ||
+            !::overlayButton.isInitialized ||
+            !::batteryButton.isInitialized
+        ) return
+        accessibilityButton.text = if (isAccessibilityServiceEnabled()) {
+            "无障碍保活（可选）：已开启"
         } else {
-            "悬浮窗保活：未授权（点击授权）"
+            "无障碍保活（可选）：未开启"
+        }
+        overlayButton.text = if (Settings.canDrawOverlays(this)) {
+            "普通悬浮窗保活（备用）：已授权"
+        } else {
+            "普通悬浮窗保活（备用）：未授权（点击授权）"
         }
         val powerManager = getSystemService(PowerManager::class.java)
         val ignoringBattery =
@@ -318,8 +335,12 @@ class MainActivity : Activity() {
     private fun handleOverlayKeepAlive() {
         if (Settings.canDrawOverlays(this)) {
             if (WakeState.running || Prefs.monitoring(this)) {
-                KeepAliveOverlay.attach(this)
-                toast("悬浮窗保活已开启")
+                KeepAliveOverlay.sync(this)
+                if (isAccessibilityServiceEnabled()) {
+                    toast("已开启无障碍保活，普通悬浮窗作为备用")
+                } else {
+                    toast("悬浮窗保活已开启")
+                }
             } else {
                 toast("已授权，开启后台检测后生效")
             }
@@ -356,6 +377,30 @@ class MainActivity : Activity() {
             } catch (e2: Exception) {
                 toast("无法打开电池优化设置")
             }
+        }
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        if (KeepAliveA11yService.instance != null) return true
+        val manager = getSystemService(AccessibilityManager::class.java) ?: return false
+        val expected = ComponentName(this, KeepAliveA11yService::class.java)
+        return try {
+            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .any { info ->
+                    val serviceInfo = info.resolveInfo?.serviceInfo ?: return@any false
+                    serviceInfo.packageName == expected.packageName &&
+                        serviceInfo.name == expected.className
+                }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: Exception) {
+            toast("无法打开无障碍设置")
         }
     }
 

@@ -26,7 +26,7 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 - 不做穿戴/语音/米家/自动锁车逻辑
 - 不主动连接车机 GATT（只扫描广播）
 - 不修改/反编译/注入领克 App，不绕过官方权限
-- 不使用无障碍、后台静默拉起 Activity（允许 1×1 透明悬浮窗保活，需用户授权「显示在其他应用上层」）
+- 不使用无障碍读屏/自动化、不后台静默拉起 Activity；允许 1×1 透明悬浮窗保活（可选开启无障碍服务改用 `TYPE_ACCESSIBILITY_OVERLAY`，不读取屏幕内容；未开启时回退普通 `SYSTEM_ALERT_WINDOW` 悬浮窗）
 
 ## 2. 当前状态（2026-12-19）
 
@@ -156,7 +156,8 @@ DigitalKeyBgService isForeground=true types=0x10
 | `MainActivity.kt` | 授权、选择车机、显示状态、启动/停止检测、保活设置与最近任务隐藏 |
 | `WakeService.kt` | 普通 Service（`START_STICKY`，无前台通知）：BLE 扫描 → 唤醒领克 App；运行期间挂载 1×1 悬浮窗 |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` 启动领克 `MiuiService` |
-| `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（`SYSTEM_ALERT_WINDOW`） |
+| `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，普通 `SYSTEM_ALERT_WINDOW` 备用） |
+| `KeepAliveA11yService.kt` | 可选无障碍服务：仅挂载 `TYPE_ACCESSIBILITY_OVERLAY`，不读取屏幕内容 |
 | `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
 | `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
@@ -206,13 +207,15 @@ startForegroundService(intent)
 ### 保活与最近任务
 
 - 后台检测状态记录：`Prefs.monitoring`（`true`/`false`/无记录），只有 `true` 才自动恢复；
-- 1×1 透明悬浮窗：`KeepAliveOverlay` 在 `WakeService` 运行期间挂载（`TYPE_APPLICATION_OVERLAY`、1×1、`alpha=0`、不可触摸/焦点），服务销毁时移除；
+- 1×1 透明悬浮窗：`KeepAliveOverlay` 在 `WakeService` 运行期间挂载（1×1、`alpha=0`、不可触摸/焦点），服务销毁时移除；
+  - 无障碍服务 `KeepAliveA11yService` 已开启时优先用 `TYPE_ACCESSIBILITY_OVERLAY`，不会触发系统 `AlertWindowNotification`（不读取屏幕内容、不处理无障碍事件）；
+  - 无障碍未开启或断开时保持普通 `TYPE_APPLICATION_OVERLAY`（需 `SYSTEM_ALERT_WINDOW`），自动回退；
 - 开机恢复：`BootReceiver` 监听 `BOOT_COMPLETED`，仅在 `monitoring == true` 且已选车机时尝试启动 `WakeService`；
 - 快捷设置磁贴：`WakeTileService`，点击切换后台检测；无 BLE 权限或未选车机时打开主界面；
 - 保活设置引导：界面提供悬浮窗授权、忽略电池优化、允许自启动（打开应用详情）、最近任务锁定说明；
 - 最近任务隐藏：`exclude_from_recents`，对 `ActivityManager.appTasks` 调用 `setExcludeFromRecents(true/false)`；提示先锁定最近任务再隐藏；
-- 不使用无障碍；
-- 注意：1×1 悬浮窗会触发 Android 系统（`com.android.server.wm.AlertWindowNotification`）显示“正在其他应用的上层显示内容”提示，这不是本 App 的常驻通知，可在系统通知设置中单独关闭。
+- 无障碍仅用于保活悬浮窗，不读屏、不自动化；
+- 注意：使用普通 `TYPE_APPLICATION_OVERLAY` 时，1×1 悬浮窗会触发 Android 系统（`com.android.server.wm.AlertWindowNotification`）显示“正在其他应用的上层显示内容”提示，这不是本 App 的常驻通知，可在系统通知设置中单独关闭。
 
 ### 权限
 

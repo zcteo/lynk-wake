@@ -1,5 +1,6 @@
 package io.github.zcteo.lynkwake
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.PixelFormat
 import android.provider.Settings
@@ -8,50 +9,90 @@ import android.view.View
 import android.view.WindowManager
 
 /**
- * 1x1 透明悬浮窗保活：需要用户授予「显示在其他应用上层」权限。
- * 仅在后台检测运行期间挂载，服务销毁时移除；不拦截触摸/焦点，不显示可见界面。
+ * 1x1 透明悬浮窗保活：
+ * - 无障碍服务已连接时，优先用 TYPE_ACCESSIBILITY_OVERLAY（不触发“正在其他应用的上层显示内容”系统提示）；
+ * - 无障碍未开启时，回退到 TYPE_APPLICATION_OVERLAY（需用户授予「显示在其他应用上层」权限）。
+ * 仅在后台检测运行期间挂载，不拦截触摸/焦点，不显示可见界面。
  */
 object KeepAliveOverlay {
     private var view: View? = null
+    private var owner: Context? = null
+    private var windowType: Int = 0
 
     fun isAttached(): Boolean = view != null
 
     fun canDraw(context: Context): Boolean = Settings.canDrawOverlays(context)
 
-    fun attach(context: Context) {
-        if (view != null) return
-        if (!canDraw(context)) return
+    @Synchronized
+    fun attachApplication(context: Context): Boolean {
         val appContext = context.applicationContext
-        val manager = appContext.getSystemService(WindowManager::class.java) ?: return
+        if (!canDraw(appContext)) return false
+        return attach(appContext, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+    }
+
+    @Synchronized
+    fun attachAccessibility(service: AccessibilityService): Boolean =
+        attach(service, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+
+    @Synchronized
+    fun sync(context: Context) {
+        val service = KeepAliveA11yService.instance
+        if (service != null) {
+            attachAccessibility(service)
+        } else if (canDraw(context)) {
+            attachApplication(context)
+        }
+    }
+
+    @Synchronized
+    fun detachAccessibility() {
+        if (windowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            detach()
+        }
+    }
+
+    @Synchronized
+    fun detach() {
+        val overlayView = view ?: return
+        val manager = owner?.getSystemService(WindowManager::class.java)
+        view = null
+        owner = null
+        windowType = 0
+        try {
+            manager?.removeView(overlayView)
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized
+    private fun attach(context: Context, type: Int): Boolean {
+        if (view != null) {
+            if (windowType == type) return true
+            detach()
+        }
+        val manager = context.getSystemService(WindowManager::class.java) ?: return false
         val params = WindowManager.LayoutParams(
             1,
             1,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            type,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.START or Gravity.TOP
             alpha = 0f
-            packageName = appContext.packageName
+            packageName = context.packageName
         }
-        val overlayView = View(appContext)
-        try {
+        val overlayView = View(context)
+        return try {
             manager.addView(overlayView, params)
             view = overlayView
+            owner = context
+            windowType = type
+            true
         } catch (_: Exception) {
             // 权限被拒、窗口令牌异常等情况下忽略，不影响后台检测
-        }
-    }
-
-    fun detach(context: Context) {
-        val overlayView = view ?: return
-        view = null
-        try {
-            context.applicationContext
-                .getSystemService(WindowManager::class.java)
-                ?.removeView(overlayView)
-        } catch (_: Exception) {
+            false
         }
     }
 }

@@ -100,7 +100,7 @@ class WakeService : Service() {
 
         Prefs.setMonitoring(this, true)
         WakeState.running = true
-        KeepAliveOverlay.attach(this)
+        KeepAliveOverlay.sync(this)
         if (!scanning) {
             WakeState.status = "等待车机信号"
             scheduleScan()
@@ -251,7 +251,7 @@ class WakeService : Service() {
     }
 
     override fun onDestroy() {
-        KeepAliveOverlay.detach(this)
+        KeepAliveOverlay.detach()
         stopScan()
         handler.removeCallbacksAndMessages(null)
         if (receiverRegistered) {
