@@ -31,13 +31,14 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 ## 2. 当前状态（2026-12-19）
 
 - 项目目录：`/home/zzc/open/lynk-wake`
-- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"` → `io.github.zcteo.lynkwake.debug`，可覆盖/共存 release；debug 追加 `versionName` 后缀 `_debug` 并使用橙色图标）
+- 包名 / applicationId：`io.github.zcteo.lynkwake`（debug 构建 `applicationIdSuffix = ".debug"` → `io.github.zcteo.lynkwake.debug`，可覆盖/共存 release；debug 追加 `versionName` 后缀 `_debug` 并使用带小虫调试角标的图标）
 - 应用名：`领克唤醒`（debug 构建显示 `领克唤醒Debug`）
 - Kotlin，minSdk 31，targetSdk 35，compileSdk 36
 - Gradle 8.13 / AGP 8.13.2 / Kotlin 2.2.20
 - 已通过：`:app:assembleDebug`、`:app:lintDebug`
 - 已在 OPPO `PHY110`（Android 17 / SDK 37）真机安装并验证能冷启动
 - **尚未在车旁验证完整链路**（等待本次去车边调试）
+- 启动图标使用原生自适应格式，仅参考用户手机桌面「腕上车控」的圆润模型质感，采用独立的简约配色：中浅灰蓝渐变底（`#B7D0DF` → `#92B4CB` → `#7398B3`）、银白车身、深蓝玻璃、青色信号波纹和暖黄色车灯，在提亮背景的同时保留主体的明暗差，保留柔和高光与接触投影。保留现有车形和上方两道信号波纹，车子、波纹及接触投影以画布中心等比放大 15%，彩色和单色图标同步调整；debug 小虫维持放大后的尺寸，略向右下调整以留出间距。按用户要求去掉车下方「LYNK & CO」字样。正式版和 debug 使用相同配色，debug 右上使用小虫调试角标（身体、触角及六条腿），小虫宽高放大约 41%（缩放从 `0.44` 调为 `0.62`），位置略向内调整以留出裁切余量；红色（`#C62828`）小虫直接叠加在图标上，不带白色底框；单色主题图标同步使用相同大小和位置的小虫标识。本轮只调整图标资源，不改变功能或版本号；按用户要求仅构建和 lint，由用户在 Android Studio 查看效果，不安装到手机。
 
 ## 3. 关键背景结论（已用真机 adb 验证）
 
