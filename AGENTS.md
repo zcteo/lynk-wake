@@ -54,6 +54,7 @@
 - 工作区有与本任务无关的改动时，不要混入本次 commit；
 - 不要提交 `build/`、`.gradle/`、`local.properties`、APK 等被忽略文件；
 - commit message 用**一句简短的中文**，例如：`新增唤醒结果确认`；
+- 默认提交作者与上一次提交的作者保持一致；提交前读取 `git log -1 --format="%an <%ae>"`，并用 `git config --local user.name` / `git config --local user.email` 设置仓库本地默认身份，不修改全局配置；用户明确指定其他作者时，以用户指令为准。
 - 文档和代码一起改时，一起提交；
 - 若报 `Author identity unknown`（本机未配置 git 身份），用 `git config --local user.name` / `user.email` 配置仓库本地身份（与历史提交作者一致）后再提交，并在回复中说明；
 - 提交完成后回复 commit hash；除非用户明确要求，不要 push。

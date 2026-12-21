@@ -5,7 +5,8 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.AlertDialog
+import android.app.Dialog
+import android.app.StatusBarManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -16,11 +17,12 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.ComponentName
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,34 +33,56 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import io.github.zcteo.lynkwake.DashboardUi.DialogAction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 class MainActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var ui: DashboardUi
+    private lateinit var pageContent: LinearLayout
     private lateinit var addressView: TextView
     private lateinit var statusView: TextView
-    private lateinit var wakeOutcomeView: TextView
-    private lateinit var detailView: TextView
     private lateinit var signalLogView: TextView
     private lateinit var wakeLogView: TextView
-    private lateinit var bluetoothView: TextView
     private lateinit var deviceList: LinearLayout
-    private lateinit var scanButton: Button
-    private lateinit var toggleButton: Button
-    private lateinit var accessibilityButton: Button
-    private lateinit var overlayButton: Button
-    private lateinit var batteryButton: Button
-    private lateinit var hideRecentsCheck: CheckBox
+    private lateinit var scanButton: TextView
+    private lateinit var serviceSwitch: DashboardSwitch
+    private lateinit var accessibilityButton: TextView
+    private lateinit var overlayButton: TextView
+    private lateinit var batteryButton: TextView
+    private lateinit var autostartView: TextView
+    private lateinit var recentsLockView: TextView
+    private lateinit var tileView: TextView
+    private lateinit var hideRecentsCheck: DashboardSwitch
+    private lateinit var logList: LinearLayout
+    private var displayedLogs: List<*>? = null
+    private var currentPage = Page.HOME
+    private val backCallback = if (Build.VERSION.SDK_INT >= 33) {
+        OnBackInvokedCallback { showPage(Page.HOME) }
+    } else null
+
+    private enum class Page { HOME, VEHICLE, SIGNAL_LOGS, WAKE_LOGS, KEEP_ALIVE, HELP }
+    private enum class BluetoothAction { START_MONITORING, DETECT_CONNECTED_CAR, SCAN_NEARBY }
+    private var pendingBluetoothAction: BluetoothAction? = null
+    private var pendingBluetoothActionId: String? = null
+    private var waitingForBluetoothSettings = false
+    private var waitingForBluetoothEnable = false
+    private var bluetoothPermissionCheckStarted = false
+    private var requestingBluetoothPermissions = false
+    private var bluetoothPermissionSettingsRequired = false
+    private var bluetoothPermissionDialog: Dialog? = null
 
     private var updatingKeepAliveUi = false
     private var lastRestoreAt = 0L
@@ -70,6 +94,7 @@ class MainActivity : Activity() {
     private val refreshRunnable = object : Runnable {
         override fun run() {
             refreshUi()
+            ensureBluetoothPermissions()
             handler.postDelayed(this, 500L)
         }
     }
@@ -88,126 +113,200 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WakeState.load(this)
+        ui = DashboardUi(this)
+        val restoredActionId = savedInstanceState?.getString("bluetooth_action_id")
+        if (restoredActionId != null && restoredActionId == Prefs.pendingBluetoothActionId(this)) {
+            pendingBluetoothAction = savedInstanceState.getString("bluetooth_action")?.let { value ->
+                BluetoothAction.entries.firstOrNull { it.name == value }
+            }
+            pendingBluetoothActionId = restoredActionId
+        }
+        waitingForBluetoothSettings = savedInstanceState?.getBoolean("bluetooth_settings") == true
+        waitingForBluetoothEnable = savedInstanceState?.getBoolean("bluetooth_enable") == true
+        bluetoothPermissionCheckStarted = savedInstanceState?.getBoolean("bluetooth_permission_checked") == true
+        bluetoothPermissionSettingsRequired = savedInstanceState?.getBoolean("bluetooth_permission_settings") == true
         window.setDecorFitsSystemWindows(false)
+        val restoredPage = savedInstanceState?.getString("page")?.let { value ->
+            Page.entries.firstOrNull { it.name == value }
+        } ?: Page.HOME
+        showPage(restoredPage)
+        handleTileIntent()
+    }
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.WHITE)
-            isFillViewport = true
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleTileIntent()
+    }
+
+    private fun handleTileIntent() {
+        if (intent.action != ACTION_START_MONITORING) return
+        val requestId = intent.getStringExtra(EXTRA_START_REQUEST_ID)
+        intent.action = null
+        // 旧任务可能保留已处理的磁贴 Intent，只有本次新点击才能再次开启服务。
+        if (requestId.isNullOrBlank() || requestId == Prefs.lastTileStartRequestId(this)) return
+        Prefs.setLastTileStartRequestId(this, requestId)
+        if (currentPage != Page.HOME) showPage(Page.HOME)
+        if (!WakeState.running) requestStartMonitoring()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("page", currentPage.name)
+        outState.putString("bluetooth_action", pendingBluetoothAction?.name)
+        outState.putString("bluetooth_action_id", pendingBluetoothActionId)
+        outState.putBoolean("bluetooth_settings", waitingForBluetoothSettings)
+        outState.putBoolean("bluetooth_enable", waitingForBluetoothEnable)
+        outState.putBoolean("bluetooth_permission_checked", bluetoothPermissionCheckStarted)
+        outState.putBoolean("bluetooth_permission_settings", bluetoothPermissionSettingsRequired)
+        super.onSaveInstanceState(outState)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (currentPage != Page.HOME) showPage(Page.HOME) else super.onBackPressed()
+    }
+
+    private fun showPage(page: Page) {
+        ui.dismissDialog()
+        stopSelectionScan()
+        currentPage = page
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
+            if (page != Page.HOME) {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback
+                )
+            }
+        }
+        val root = ui.column().apply {
+            setBackgroundColor(DashboardUi.BACKGROUND)
             setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
         }
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(24))
+        val title = when (page) {
+            Page.HOME -> "领克唤醒"
+            Page.VEHICLE -> "选择车机"
+            Page.SIGNAL_LOGS -> "扫描记录"
+            Page.WAKE_LOGS -> "唤醒记录"
+            Page.KEEP_ALIVE -> "保活设置"
+            Page.HELP -> "使用说明"
         }
-        scroll.addView(
-            root,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        setContentView(scroll)
+        val toolbar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        if (page != Page.HOME) {
+            val back = FrameLayout(this).apply {
+                contentDescription = "返回首页"
+                addView(ui.icon(DashboardIcon.BACK), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                ui.clickable(this, 24, DashboardUi.BACKGROUND) { showPage(Page.HOME) }
+            }
+            toolbar.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(8) })
+        }
+        toolbar.addView(ui.text(title, if (page == Page.HOME) 28f else 22f))
+        root.addView(toolbar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(if (page == Page.HOME) 72 else 64)
+        ))
+        pageContent = ui.column().apply { setPadding(dp(16), dp(4), dp(16), dp(24)) }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(pageContent)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+        when (page) {
+            Page.HOME -> buildHomePage()
+            Page.VEHICLE -> buildVehiclePage()
+            Page.SIGNAL_LOGS, Page.WAKE_LOGS -> buildLogPage()
+            Page.KEEP_ALIVE -> buildKeepAlivePage()
+            Page.HELP -> buildHelpPage()
+        }
+        refreshUi()
+    }
 
-        root.addView(textView("领克唤醒", 24f, Color.BLACK, true))
-        root.addView(
-            textView(
-                "检测到车机蓝牙信号后，唤醒领克 App 自己完成接近解锁/远离上锁。\n本应用只负责探测和唤醒，不做车控。",
-                13f,
-                Color.GRAY
-            ).apply { setPadding(0, dp(6), 0, dp(8)) }
-        )
-        root.addView(
-            textView(
-                "车机数字钥匙的蓝牙名通常为 Lynk&CoVehicle 加数字，例如 Lynk&CoVehicle123；经典蓝牙 LYNK&CO 是车机主机，不是数字钥匙。\nOPPO/ColorOS 若唤醒被系统拦截，请在手机系统设置的「关联启动」页面打开「领克」。",
-                12f,
-                Color.GRAY
-            ).apply { setPadding(0, 0, 0, dp(12)) }
-        )
+    private fun buildHomePage() {
+        serviceSwitch = DashboardSwitch(this).apply {
+            contentDescription = "服务总开关"
+            setOnClickListener { toggleMonitoring() }
+        }
+        val service = ui.entry("服务状态", "", DashboardIcon.SERVICE, serviceSwitch) { toggleMonitoring() }
+        statusView = service.subtitle
+        ui.add(pageContent, service.view)
 
-        addressView = textView("当前车机：未选择", 15f, Color.BLACK, true)
-        root.addView(addressView)
+        val vehicle = ui.entry("选择车机", "", DashboardIcon.CAR) { showPage(Page.VEHICLE) }
+        addressView = vehicle.subtitle
+        ui.add(pageContent, vehicle.view)
 
-        val detectButton = primaryButton("检测已连接车机（推荐）") { detectConnectedCar() }
-        root.addView(detectButton, matchWidth().apply { topMargin = dp(10) })
+        val records = LinearLayout(this)
+        val signal = ui.recordCard("扫描记录", DashboardIcon.SCAN) { showPage(Page.SIGNAL_LOGS) }
+        signalLogView = signal.subtitle
+        val wake = ui.recordCard("唤醒记录", DashboardIcon.HISTORY) { showPage(Page.WAKE_LOGS) }
+        wakeLogView = wake.subtitle
+        records.addView(signal.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+            marginEnd = dp(5)
+        })
+        records.addView(wake.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+            marginStart = dp(5)
+        })
+        ui.add(pageContent, records)
 
-        scanButton = primaryButton("扫描附近车机（10 秒）") {
+        ui.add(pageContent, ui.entry("保活设置", "后台运行与权限", DashboardIcon.SHIELD) {
+            showPage(Page.KEEP_ALIVE)
+        }.view)
+        ui.add(pageContent, ui.entry("使用说明", "使用指南与常见问题", DashboardIcon.HELP) {
+            showPage(Page.HELP)
+        }.view)
+    }
+
+    private fun buildVehiclePage() {
+        val selected = ui.entry("当前车机", "", DashboardIcon.CAR)
+        addressView = selected.subtitle
+        ui.add(pageContent, selected.view)
+        ui.add(pageContent, ui.entry("检测已连接车机", "从已连接的数字钥匙中选择", DashboardIcon.CAR) {
+            detectConnectedCar()
+        }.view)
+        val scan = ui.entry("扫描附近车机", "扫描附近车机（10 秒）", DashboardIcon.SCAN) {
             if (selectionScanning) stopSelectionScan() else startSelectionScan()
         }
-        root.addView(scanButton, matchWidth().apply { topMargin = dp(6) })
+        scanButton = scan.subtitle
+        ui.add(pageContent, scan.view)
+        deviceList = ui.column()
+        ui.add(pageContent, deviceList)
+        renderDevices()
+    }
 
-        deviceList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(deviceList, matchWidth().apply { topMargin = dp(6) })
-
-        toggleButton = primaryButton("开始后台检测") { toggleMonitoring() }
-        root.addView(toggleButton, matchWidth().apply { topMargin = dp(14) })
-
-        val manualWakeButton = primaryButton("手动唤醒领克 App（测试）") {
-            WakeLauncher.wake(this, "手动") { _, message ->
-                toast(message)
-                refreshUi()
-            }
+    private fun buildLogPage() {
+        if (currentPage == Page.WAKE_LOGS) {
+            ui.add(pageContent, ui.entry("手动唤醒", "唤醒领克 App 的数字钥匙服务", DashboardIcon.SERVICE, showArrow = false) {
+                WakeLauncher.wake(this, "手动") { _, message ->
+                    toast(message)
+                    refreshUi()
+                }
+            }.view)
         }
-        root.addView(manualWakeButton, matchWidth().apply { topMargin = dp(6) })
+        logList = ui.column()
+        ui.add(pageContent, logList)
+        displayedLogs = null
+    }
 
-        statusView = textView("未启动", 15f, Color.parseColor("#1F6FEB"), true)
-        root.addView(statusView, matchWidth().apply { topMargin = dp(14) })
-
-        wakeOutcomeView = textView("唤醒结果：暂无", 15f, Color.DKGRAY, true)
-        root.addView(wakeOutcomeView, matchWidth().apply { topMargin = dp(6) })
-
-        detailView = textView("", 14f, Color.DKGRAY)
-        root.addView(detailView, matchWidth().apply { topMargin = dp(6) })
-
-        signalLogView = logRowView { showSignalLogs() }
-        root.addView(signalLogView, matchWidth())
-        wakeLogView = logRowView { showWakeLogs() }
-        root.addView(wakeLogView, matchWidth())
-        bluetoothView = textView("", 14f, Color.DKGRAY)
-        root.addView(bluetoothView, matchWidth().apply { topMargin = dp(2) })
-
-        root.addView(
-            textView("保活设置", 16f, Color.BLACK, true)
-                .apply { setPadding(0, dp(16), 0, 0) }
-        )
-        root.addView(
-            textView(
-                "建议依次设置：最近任务锁定、允许自启动、忽略电池优化、普通悬浮窗保活（备用）。可选开启无障碍保活，开启后会改用无障碍悬浮窗，不显示系统悬浮窗提示；无障碍不读取屏幕内容。",
-                12f,
-                Color.GRAY
-            ).apply { setPadding(0, dp(4), 0, dp(4)) }
-        )
-
-        accessibilityButton = primaryButton("无障碍保活（可选）：未开启") {
-            openAccessibilitySettings()
+    private fun buildKeepAlivePage() {
+        fun setting(title: String, summary: String, icon: DashboardIcon, action: () -> Unit): TextView {
+            val row = ui.entry(title, summary, icon, action = action)
+            ui.add(pageContent, row.view)
+            return row.subtitle
         }
-        root.addView(accessibilityButton, matchWidth().apply { topMargin = dp(6) })
-
-        overlayButton = primaryButton("普通悬浮窗保活（备用）：未授权") {
-            handleOverlayKeepAlive()
-        }
-        root.addView(overlayButton, matchWidth().apply { topMargin = dp(6) })
-
-        batteryButton = primaryButton("忽略电池优化：未开启") {
-            handleBatteryOptimization()
-        }
-        root.addView(batteryButton, matchWidth().apply { topMargin = dp(6) })
-
-        root.addView(
-            primaryButton("允许自启动（打开应用详情）") { openAppDetails() },
-            matchWidth().apply { topMargin = dp(6) }
-        )
-        root.addView(
-            primaryButton("最近任务锁定（查看方法）") { showRecentsLockGuide() },
-            matchWidth().apply { topMargin = dp(6) }
-        )
-
-        hideRecentsCheck = CheckBox(this).apply {
-            text = "在最近任务隐藏本应用"
-            textSize = 15f
+        accessibilityButton = setting("无障碍保活", "", DashboardIcon.SHIELD) { openAccessibilitySettings() }
+        overlayButton = setting("悬浮窗保活", "", DashboardIcon.SHIELD) { handleOverlayKeepAlive() }
+        batteryButton = setting("忽略电池优化", "", DashboardIcon.BATTERY) { handleBatteryOptimization() }
+        autostartView = setting("允许自启动", "", DashboardIcon.SERVICE) { showAutostartGuide() }
+        recentsLockView = setting("最近任务锁定", "", DashboardIcon.HISTORY) { showRecentsLockGuide() }
+        tileView = setting("快捷开关唤起", "", DashboardIcon.SERVICE) { showTileGuide() }
+        hideRecentsCheck = DashboardSwitch(this).apply {
+            contentDescription = "在最近任务隐藏"
             setOnCheckedChangeListener { _, checked ->
                 if (updatingKeepAliveUi) return@setOnCheckedChangeListener
                 if (checked) {
@@ -218,14 +317,37 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(hideRecentsCheck, matchWidth().apply { topMargin = dp(10) })
-        root.addView(
-            textView(
-                "建议先在最近任务中锁定本应用，再开启隐藏；隐藏后可能无法再锁定卡片。",
-                11f,
-                Color.GRAY
-            )
-        )
+        ui.add(pageContent, ui.entry("在最近任务隐藏", "建议先锁定本应用", DashboardIcon.EYE, hideRecentsCheck) {
+            hideRecentsCheck.performClick()
+        }.view)
+        ui.section(pageContent, "保活说明",
+            "建议先锁定最近任务，再允许自启动、忽略电池优化。无障碍保活为可选项，仅使用透明悬浮窗，不读取屏幕内容。" +
+                "未开启无障碍时，悬浮窗保活可作为备用；系统可能显示悬浮窗提示。" +
+                "自启动和最近任务锁定需手动确认，修改系统设置后请回来更新确认状态。")
+        updateKeepAliveUi()
+    }
+
+    private fun buildHelpPage() {
+        ui.section(pageContent, "如何使用",
+            "1. 在领克 App 中绑定数字钥匙，并开启接近解锁、远离上锁\n" +
+                "2. 在「选择车机」中检测已连接车机，或靠近车辆扫描选择\n" +
+                "3. 打开首页服务总开关，并按需完成保活设置")
+        ui.section(pageContent, "工作原理",
+            "发现已选车机的 BLE 广播后，唤醒领克 App，由官方 App 执行接近解锁和远离上锁。" +
+                "本应用只扫描广播，不主动连接车机，不执行车控。唤醒后暂停扫描 2 分钟，以减少耗电和重复唤醒。")
+        ui.section(pageContent, "如何识别车机",
+            "数字钥匙名称为 Lynk&CoVehicle 加数字，例如 Lynk&CoVehicle123。" +
+                "经典蓝牙 LYNK&CO 是车机主机，不是数字钥匙。推荐先在领克 App 连接本车钥匙，再检测已连接车机。")
+        ui.section(pageContent, "OPPO / ColorOS 关联启动",
+            "如果唤醒被系统拦截，请在手机系统设置的「关联启动」页面打开「领克」。" +
+                "该设置在手机系统中，设置对象为官方「领克」App。")
+        ui.section(pageContent, "记录与手动唤醒",
+            "扫描记录和唤醒记录各保留最近 100 条。进入「唤醒记录」可手动测试唤醒。" +
+                "「唤醒成功」仅表示领克服务已被系统创建，不表示车辆已解锁。")
+        ui.section(pageContent, "后台运行",
+            "在「保活设置」中配置后台权限。后台检测开启后会记录状态，应用再次打开时尝试恢复。" +
+                "可在「保活设置 → 快捷开关唤起」添加通知栏快捷开关，应用被系统回收后，点击可重新开启后台检测，再次点击关闭。" +
+                "打开服务总开关时，会提醒尚未完成或确认的保活项目；无障碍保活不计入提醒。开机恢复仍取决于系统自启动和后台限制。")
     }
 
     override fun onResume() {
@@ -233,6 +355,15 @@ class MainActivity : Activity() {
         handler.removeCallbacks(refreshRunnable)
         handler.post(refreshRunnable)
         applyExcludeFromRecents()
+        if (waitingForBluetoothSettings) {
+            waitingForBluetoothSettings = false
+            if (hasPermissions()) resumeBluetoothAction()
+        }
+        if (!ensureBluetoothPermissions()) return
+        if (waitingForBluetoothEnable) {
+            waitingForBluetoothEnable = false
+            if (isBluetoothEnabled()) resumeBluetoothAction() else rememberBluetoothAction(null)
+        }
         maybeRestoreMonitoring()
         if (WakeState.running || Prefs.monitoring(this)) {
             KeepAliveOverlay.sync(this)
@@ -247,6 +378,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        ui.dismissDialog()
         stopSelectionScan()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -269,17 +401,25 @@ class MainActivity : Activity() {
 
     private fun toggleMonitoring() {
         if (WakeState.running || Prefs.monitoring(this)) {
-            Prefs.setMonitoring(this, false)
-            KeepAliveOverlay.detach()
-            stopService(Intent(this, WakeService::class.java))
-            WakeState.running = false
-            WakeState.scanning = false
-            WakeState.status = "已停止"
+            stopMonitoring()
             refreshUi()
             return
         }
+        requestStartMonitoring()
+    }
+
+    private fun stopMonitoring() {
+        Prefs.setMonitoring(this, false)
+        KeepAliveOverlay.detach()
+        stopService(Intent(this, WakeService::class.java))
+        WakeState.running = false
+        WakeState.scanning = false
+        WakeState.status = "已停止"
+    }
+
+    private fun requestStartMonitoring() {
         if (!hasPermissions()) {
-            requestPermissions(requestPermissionsList(), REQ_PERMISSIONS)
+            requestBluetoothPermissions(BluetoothAction.START_MONITORING)
             return
         }
         if (noCarSelected()) {
@@ -287,7 +427,7 @@ class MainActivity : Activity() {
             return
         }
         if (!isBluetoothEnabled()) {
-            toast("请先打开蓝牙")
+            showBluetoothEnableGuide(BluetoothAction.START_MONITORING)
             return
         }
         Prefs.setMonitoring(this, true)
@@ -297,9 +437,37 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             Prefs.setMonitoring(this, false)
             toast("启动失败：${e.message ?: e.javaClass.simpleName}")
+            refreshUi()
+            return
         }
         refreshUi()
+        showKeepAliveReminder()
     }
+
+    private fun showKeepAliveReminder() {
+        val missing = buildList {
+            if (!Settings.canDrawOverlays(this@MainActivity)) add("悬浮窗保活：未授权")
+            if (!ignoresBatteryOptimizations()) add("忽略电池优化：未开启")
+            if (!Prefs.autostartConfirmed(this@MainActivity)) add("允许自启动：待手动确认")
+            if (!Prefs.recentsLockConfirmed(this@MainActivity)) add("最近任务锁定：待手动确认")
+            if (Prefs.tileAdded(this@MainActivity) != true) {
+                add(if (Prefs.tileAdded(this@MainActivity) == false) "快捷开关唤起：未添加" else "快捷开关唤起：待检查")
+            }
+            if (!Prefs.excludeFromRecents(this@MainActivity)) add("在最近任务隐藏：未开启")
+        }
+        if (missing.isEmpty()) return
+        ui.showDialog(
+            title = "完善保活设置",
+            message = "后台检测已开启，以下项目尚未完成或确认：\n\n" +
+                missing.joinToString("\n") { "• $it" } +
+                "\n\n自启动和最近任务锁定由你手动确认；修改系统设置后请同步更新。",
+            positive = DialogAction("前往设置") { showPage(Page.KEEP_ALIVE) },
+            negative = DialogAction("稍后设置")
+        )
+    }
+
+    private fun ignoresBatteryOptimizations(): Boolean =
+        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
 
     private fun applyExcludeFromRecents() {
         val exclude = Prefs.excludeFromRecents(this)
@@ -316,27 +484,20 @@ class MainActivity : Activity() {
     }
 
     private fun updateKeepAliveUi() {
-        if (!::accessibilityButton.isInitialized ||
-            !::overlayButton.isInitialized ||
-            !::batteryButton.isInitialized
-        ) return
-        accessibilityButton.text = if (isAccessibilityServiceEnabled()) {
-            "无障碍保活（可选）：已开启"
+        if (currentPage != Page.KEEP_ALIVE) return
+        accessibilityButton.text = if (isAccessibilityServiceEnabled()) "已开启 · 可选" else "未开启 · 可选"
+        overlayButton.text = if (Settings.canDrawOverlays(this)) "已授权 · 备用" else "未授权 · 备用"
+        batteryButton.text = if (ignoresBatteryOptimizations()) {
+            "已开启"
         } else {
-            "无障碍保活（可选）：未开启"
+            "未开启"
         }
-        overlayButton.text = if (Settings.canDrawOverlays(this)) {
-            "普通悬浮窗保活（备用）：已授权"
-        } else {
-            "普通悬浮窗保活（备用）：未授权"
-        }
-        val powerManager = getSystemService(PowerManager::class.java)
-        val ignoringBattery =
-            powerManager?.isIgnoringBatteryOptimizations(packageName) == true
-        batteryButton.text = if (ignoringBattery) {
-            "忽略电池优化：已开启"
-        } else {
-            "忽略电池优化：未开启"
+        autostartView.text = if (Prefs.autostartConfirmed(this)) "已手动确认 · 点击修改" else "待手动确认"
+        recentsLockView.text = if (Prefs.recentsLockConfirmed(this)) "已手动确认 · 点击修改" else "待手动确认"
+        tileView.text = when (Prefs.tileAdded(this)) {
+            true -> "已添加 · 查看使用方法"
+            false -> "未添加 · 查看添加方法"
+            null -> "待检查 · 查看添加方法"
         }
         updatingKeepAliveUi = true
         hideRecentsCheck.isChecked = Prefs.excludeFromRecents(this)
@@ -348,7 +509,7 @@ class MainActivity : Activity() {
             if (WakeState.running || Prefs.monitoring(this)) {
                 KeepAliveOverlay.sync(this)
                 if (isAccessibilityServiceEnabled()) {
-                    toast("已开启无障碍保活，普通悬浮窗作为备用")
+                    toast("已开启无障碍保活，悬浮窗保活作为备用")
                 } else {
                     toast("悬浮窗保活已开启")
                 }
@@ -415,51 +576,138 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openAppDetails() {
-        try {
+    private fun openAppDetails(): Boolean {
+        return try {
             startActivity(
                 Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:$packageName")
                 )
             )
+            true
         } catch (e: Exception) {
             toast("无法打开应用详情")
+            false
         }
     }
 
+    private fun showAutostartGuide() {
+        ui.showDialog(
+            title = "允许自启动",
+            message = "打开本应用的系统应用详情，允许自启动或后台运行。不同系统的入口可能不同。\n\n" +
+                "应用无法自动读取该设置，请完成设置后回来手动确认；如果之后关闭了该设置，请改为「未设置」。",
+            positive = DialogAction("去设置") { openAppDetails() },
+            negative = DialogAction("已设置") {
+                Prefs.setAutostartConfirmed(this, true)
+                updateKeepAliveUi()
+            },
+            neutral = DialogAction("未设置") {
+                Prefs.setAutostartConfirmed(this, false)
+                updateKeepAliveUi()
+            }
+        )
+    }
+
     private fun showRecentsLockGuide() {
-        AlertDialog.Builder(this)
-            .setTitle("最近任务锁定")
-            .setMessage(
-                "1. 打开最近任务界面（多任务键或从底部上滑悬停）\n" +
-                    "2. 找到「领克唤醒」卡片\n" +
-                    "3. 长按卡片或点卡片菜单，选择「锁定」\n\n" +
-                    "不同 ColorOS 版本入口略有差异。建议先锁定卡片，再开启「在最近任务隐藏」。"
-            )
-            .setPositiveButton("知道了", null)
-            .show()
+        ui.showDialog(
+            title = "最近任务锁定",
+            message = "1. 打开最近任务界面（多任务键或从底部上滑悬停）\n" +
+                "2. 找到「${getString(R.string.app_name)}」卡片\n" +
+                "3. 长按卡片或点卡片菜单，选择「锁定」\n\n" +
+                "建议先锁定卡片，再开启「在最近任务隐藏」。应用无法自动读取系统锁定状态，请按实际情况确认。",
+            positive = DialogAction("已锁定") {
+                Prefs.setRecentsLockConfirmed(this, true)
+                updateKeepAliveUi()
+            },
+            negative = DialogAction("暂未锁定") {
+                Prefs.setRecentsLockConfirmed(this, false)
+                updateKeepAliveUi()
+            }
+        )
+    }
+
+    private fun showTileGuide() {
+        val appName = getString(R.string.app_name)
+        val content = ui.column()
+        fun paragraph(value: String, top: Int = 0) {
+            content.addView(ui.text(value, 14f, DashboardUi.MUTED).apply {
+                setPadding(0, dp(top), 0, 0)
+                setLineSpacing(dp(4).toFloat(), 1f)
+            })
+        }
+        paragraph("将 $appName 快捷开关添加到通知栏后，应用被系统回收时，点击可重新开启后台检测；运行时再次点击关闭。")
+        paragraph("设置方法", 20)
+        paragraph("1. 下拉通知栏，进入快捷开关编辑界面", 12)
+        val tileRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, dp(4))
+        }
+        val preview = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        preview.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_notification)
+            imageTintList = ColorStateList.valueOf(DashboardUi.MUTED)
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(32), dp(32)))
+        preview.addView(ui.text(appName, 12f, DashboardUi.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        })
+        tileRow.addView(preview, LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT))
+        tileRow.addView(ui.text("2. 找到「$appName」，将其添加到快捷开关面板", 14f, DashboardUi.MUTED),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+        content.addView(tileRow)
+        paragraph("3. 将其放在下拉通知栏即可看到的位置", 12)
+        ui.showDialog(
+            title = "快捷开关唤起",
+            content = content,
+            positive = if (Build.VERSION.SDK_INT >= 33) DialogAction("添加快捷开关") { requestAddTile() }
+                else DialogAction("知道了"),
+            negative = if (Build.VERSION.SDK_INT >= 33) DialogAction("关闭") else null
+        )
+    }
+
+    private fun requestAddTile() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val manager = getSystemService(StatusBarManager::class.java) ?: return
+        try {
+            manager.requestAddTileService(
+                ComponentName(this, WakeTileService::class.java),
+                getString(R.string.app_name),
+                Icon.createWithResource(this, R.drawable.ic_notification),
+                mainExecutor
+            ) { result ->
+                when (result) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED,
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                        Prefs.setTileAdded(this, true)
+                        toast("快捷开关已添加")
+                    }
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> {
+                        Prefs.setTileAdded(this, false)
+                        toast("未添加，可按说明手动添加")
+                    }
+                    else -> toast("暂时无法请求添加，请按说明手动添加")
+                }
+                updateKeepAliveUi()
+            }
+        } catch (_: Exception) {
+            toast("暂时无法请求添加，请按说明手动添加")
+        }
     }
 
     private fun showEnableHideRecentsDialog() {
-        AlertDialog.Builder(this)
-            .setTitle("在最近任务隐藏")
-            .setMessage(
-                "隐藏后卡片不会出现在最近任务里。部分系统隐藏后无法再对卡片锁定，" +
-                    "建议先在最近任务锁定本应用，再开启隐藏。\n\n确定开启吗？"
-            )
-            .setPositiveButton("开启") { _, _ ->
+        ui.showDialog(
+            title = "在最近任务隐藏",
+            message = "隐藏后卡片不会出现在最近任务里。部分系统隐藏后无法再锁定卡片，" +
+                "建议先锁定本应用，再开启隐藏。\n\n确定开启吗？",
+            positive = DialogAction("开启") {
                 Prefs.setExcludeFromRecents(this, true)
                 applyExcludeFromRecents()
                 updateKeepAliveUi()
-            }
-            .setNegativeButton("取消") { _, _ ->
-                updateKeepAliveUi()
-            }
-            .setOnCancelListener {
-                updateKeepAliveUi()
-            }
-            .show()
+            },
+            negative = DialogAction("取消"),
+            onDismiss = { updateKeepAliveUi() }
+        )
     }
 
     private fun noCarSelected(): Boolean =
@@ -468,11 +716,11 @@ class MainActivity : Activity() {
     @SuppressLint("MissingPermission")
     private fun detectConnectedCar() {
         if (!hasPermissions()) {
-            requestPermissions(requestPermissionsList(), REQ_PERMISSIONS)
+            requestBluetoothPermissions(BluetoothAction.DETECT_CONNECTED_CAR)
             return
         }
         if (!isBluetoothEnabled()) {
-            toast("请先打开蓝牙")
+            showBluetoothEnableGuide(BluetoothAction.DETECT_CONNECTED_CAR)
             return
         }
         val manager = getSystemService(BluetoothManager::class.java)
@@ -525,12 +773,11 @@ class MainActivity : Activity() {
     @SuppressLint("MissingPermission")
     private fun startSelectionScan() {
         if (!hasPermissions()) {
-            requestPermissions(requestPermissionsList(), REQ_PERMISSIONS)
+            requestBluetoothPermissions(BluetoothAction.SCAN_NEARBY)
             return
         }
         if (!isBluetoothEnabled()) {
-            toast("请先打开蓝牙")
-            openBluetoothSettings()
+            showBluetoothEnableGuide(BluetoothAction.SCAN_NEARBY)
             return
         }
         val adapter = adapter()
@@ -589,7 +836,8 @@ class MainActivity : Activity() {
         scanner = leScanner
         scanCallback = callback
         selectionScanning = true
-        scanButton.text = "停止扫描"
+        scanButton.text = "正在扫描 · 点击停止"
+        renderDevices()
         handler.removeCallbacks(selectionTimeout)
         handler.postDelayed(selectionTimeout, SELECTION_SCAN_MS)
     }
@@ -612,13 +860,7 @@ class MainActivity : Activity() {
         val selectedName = Prefs.name(this)
         val items = groupedDevices()
         if (items.isEmpty()) {
-            deviceList.addView(
-                textView(
-                    "暂未发现 Lynk&CoVehicle 设备。请靠近车机，或在领克 App 连接钥匙后点“检测已连接车机”。",
-                    13f,
-                    Color.GRAY
-                )
-            )
+            ui.section(deviceList, "扫描结果", if (selectionScanning) "正在查找附近车机…" else "暂无结果，点击上方开始扫描")
             return
         }
         for ((name, result) in items) {
@@ -627,16 +869,10 @@ class MainActivity : Activity() {
             } catch (e: SecurityException) {
                 continue
             }
-            val marker = if (name.equals(selectedName, ignoreCase = true)) "✓ " else ""
-            val button = Button(this).apply {
-                text = "$marker$name  ${result.rssi} dBm"
-                isAllCaps = false
-                textSize = 14f
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                setOnClickListener { selectDevice(name, address) }
-            }
-            deviceList.addView(button, matchWidth().apply { topMargin = dp(4) })
+            val selected = name.equals(selectedName, ignoreCase = true)
+            ui.add(deviceList, ui.entry(name, "${result.rssi} dBm${if (selected) " · 已选择" else ""}", DashboardIcon.CAR) {
+                selectDevice(name, address)
+            }.view)
         }
     }
 
@@ -656,6 +892,7 @@ class MainActivity : Activity() {
         stopSelectionScan()
         toast("已选择 $name")
         refreshUi()
+        renderDevices()
     }
 
     @SuppressLint("MissingPermission")
@@ -675,55 +912,79 @@ class MainActivity : Activity() {
         if (::scanButton.isInitialized) {
             scanButton.text = "扫描附近车机（10 秒）"
         }
+        if (currentPage == Page.VEHICLE && ::deviceList.isInitialized) renderDevices()
     }
 
     private fun refreshUi() {
-        val name = Prefs.name(this)
-        val address = Prefs.address(this)
-        addressView.text = when {
-            name.isNotEmpty() && address.isNotEmpty() ->
-                "当前车机：$name"
-            address.isNotEmpty() -> "当前车机：$address"
-            else -> "当前车机：未选择"
+        val permissionsGranted = hasPermissions()
+        // 撤销权限可能终止进程，持久化的运行记录仍为 true；展示前先清理失效状态。
+        if (!permissionsGranted && (WakeState.running || Prefs.monitoring(this))) {
+            stopMonitoring()
         }
-
-        val active = WakeState.running || Prefs.monitoring(this)
-        toggleButton.text = if (active) "停止后台检测" else "开始后台检测"
-        statusView.text = WakeState.status.ifEmpty { "未启动" }
-
-        when (WakeState.lastWakeSuccess) {
-            true -> {
-                wakeOutcomeView.text = "唤醒结果：成功"
-                wakeOutcomeView.setTextColor(Color.parseColor("#1A7F37"))
+        when (currentPage) {
+            Page.HOME -> {
+                val active = WakeState.running || Prefs.monitoring(this)
+                serviceSwitch.isChecked = active
+                statusView.text = when {
+                    !permissionsGranted -> "未开启 · 缺少附近设备权限"
+                    active -> WakeState.status.ifEmpty { "正在启动" }
+                    else -> "未开启"
+                }
+                addressView.text = selectedCarLabel()
+                signalLogView.text = if (WakeState.lastSeenAt > 0L) {
+                    "${formatRelativeTime(System.currentTimeMillis() - WakeState.lastSeenAt)} · ${WakeState.lastRssi} dBm"
+                } else "暂无记录"
+                wakeLogView.text = if (WakeState.lastWakeAt > 0L) {
+                    val result = when (WakeState.lastWakeSuccess) {
+                        true -> "成功"
+                        false -> "失败"
+                        null -> "暂无结果"
+                    }
+                    "${formatRelativeTime(System.currentTimeMillis() - WakeState.lastWakeAt)} · $result"
+                } else "暂无记录"
             }
-            false -> {
-                wakeOutcomeView.text = "唤醒结果：失败"
-                wakeOutcomeView.setTextColor(Color.parseColor("#C62828"))
+            Page.VEHICLE -> {
+                addressView.text = selectedCarLabel()
             }
-            null -> {
-                wakeOutcomeView.text = "唤醒结果：暂无"
-                wakeOutcomeView.setTextColor(Color.DKGRAY)
-            }
+            Page.SIGNAL_LOGS, Page.WAKE_LOGS -> refreshLogPage()
+            Page.KEEP_ALIVE -> Unit
+            Page.HELP -> Unit
         }
+    }
 
-        detailView.text = "后台检测：${if (WakeState.running) "运行中" else "已停止"}"
+    private fun selectedCarLabel(): String = when {
+        Prefs.name(this).isNotEmpty() -> Prefs.name(this)
+        Prefs.address(this).isNotEmpty() -> "已选择车机"
+        else -> "未选择"
+    }
 
-        signalLogView.text = if (WakeState.lastSeenAt > 0L) {
-            val ago = formatRelativeTime(System.currentTimeMillis() - WakeState.lastSeenAt)
-            "最近车机信号：$ago（${WakeState.lastRssi} dBm）›"
+    private fun refreshLogPage() {
+        val signals = currentPage == Page.SIGNAL_LOGS
+        val logs = if (signals) WakeState.signalLogs() else WakeState.wakeLogs()
+        if (displayedLogs == logs) return
+        displayedLogs = logs
+        logList.removeAllViews()
+        if (logs.isEmpty()) {
+            ui.section(logList, "暂无记录", if (signals) "开启服务并发现车机后，扫描记录会显示在这里" else "自动或手动唤醒后，结果会显示在这里")
+            return
+        }
+        val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        if (signals) {
+            WakeState.signalLogs().asReversed().forEach { log ->
+                ui.add(logList, ui.entry("${log.rssi} dBm", format.format(Date(log.time)), DashboardIcon.SCAN).view)
+            }
         } else {
-            "最近车机信号：暂无 ›"
+            WakeState.wakeLogs().asReversed().forEach { log ->
+                val result = if (log.success) "成功" else "失败"
+                val summary = "${format.format(Date(log.time))} · ${log.source}唤醒"
+                val detail = log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }
+                logList.addView(ui.wakeLogItem(
+                    "唤醒$result",
+                    if (detail == null) summary else "$summary\n$detail",
+                    log.success
+                ))
+            }
         }
-
-        wakeLogView.text = if (WakeState.lastWakeAt > 0L) {
-            val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-                .format(Date(WakeState.lastWakeAt))
-            "最近唤醒：$time · ${WakeState.lastWakeResult.ifEmpty { "无结果" }} ›"
-        } else {
-            "最近唤醒：暂无 ›"
-        }
-
-        bluetoothView.text = "蓝牙：${if (isBluetoothEnabled()) "已开启" else "未开启"}"
     }
 
     private fun formatRelativeTime(elapsedMs: Long): String {
@@ -734,40 +995,6 @@ class MainActivity : Activity() {
             seconds < 86400L -> "${seconds / 3600L} 小时前"
             else -> "${seconds / 86400L} 天前"
         }
-    }
-
-    private fun showSignalLogs() {
-        val logs = WakeState.signalLogs()
-        val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
-        val message = if (logs.isEmpty()) {
-            "暂无记录"
-        } else {
-            logs.asReversed().joinToString("\n") {
-                "${format.format(Date(it.time))}  ${it.rssi} dBm"
-            }
-        }
-        AlertDialog.Builder(this)
-            .setTitle("最近车机信号日志（${logs.size}）")
-            .setMessage(message)
-            .setPositiveButton("关闭", null)
-            .show()
-    }
-
-    private fun showWakeLogs() {
-        val logs = WakeState.wakeLogs()
-        val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
-        val message = if (logs.isEmpty()) {
-            "暂无记录"
-        } else {
-            logs.asReversed().joinToString("\n") {
-                "${format.format(Date(it.time))}  ${it.result}"
-            }
-        }
-        AlertDialog.Builder(this)
-            .setTitle("最近唤醒日志（${logs.size}）")
-            .setMessage(message)
-            .setPositiveButton("关闭", null)
-            .show()
     }
 
     private fun adapter(): BluetoothAdapter? =
@@ -782,11 +1009,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openBluetoothSettings() {
-        try {
+    private fun openBluetoothSettings(): Boolean {
+        return try {
             startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            true
         } catch (e: Exception) {
             toast("无法打开蓝牙设置")
+            false
         }
     }
 
@@ -795,7 +1024,105 @@ class MainActivity : Activity() {
         Manifest.permission.BLUETOOTH_CONNECT
     )
 
-    private fun requestPermissionsList(): Array<String> = blePermissions()
+    private fun ensureBluetoothPermissions(): Boolean {
+        if (hasPermissions()) {
+            bluetoothPermissionSettingsRequired = false
+            bluetoothPermissionDialog?.dismiss()
+            return true
+        }
+        if (isFinishing || isDestroyed || requestingBluetoothPermissions || waitingForBluetoothSettings) return false
+        if (!bluetoothPermissionCheckStarted) requestBluetoothPermissions()
+        else showBluetoothPermissionGuide()
+        return false
+    }
+
+    private fun requestBluetoothPermissions(action: BluetoothAction? = pendingBluetoothAction) {
+        rememberBluetoothAction(action)
+        bluetoothPermissionCheckStarted = true
+        if (requestingBluetoothPermissions) return
+        if (bluetoothPermissionSettingsRequired) {
+            showBluetoothPermissionGuide()
+            return
+        }
+        val missing = blePermissions().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            resumeBluetoothAction()
+            return
+        }
+        bluetoothPermissionDialog?.dismiss()
+        requestingBluetoothPermissions = true
+        requestPermissions(missing.toTypedArray(), REQ_PERMISSIONS)
+    }
+
+    private fun rememberBluetoothAction(action: BluetoothAction?) {
+        val previousId = pendingBluetoothActionId
+        if (action != null && action == pendingBluetoothAction && previousId != null &&
+            previousId == Prefs.pendingBluetoothActionId(this)
+        ) return
+        pendingBluetoothAction = action
+        pendingBluetoothActionId = if (action == null) null else UUID.randomUUID().toString()
+        if (action != null || (previousId != null && previousId == Prefs.pendingBluetoothActionId(this))) {
+            Prefs.setPendingBluetoothActionId(this, pendingBluetoothActionId)
+        }
+    }
+
+    private fun resumeBluetoothAction() {
+        val action = pendingBluetoothAction.takeIf {
+            pendingBluetoothActionId != null && pendingBluetoothActionId == Prefs.pendingBluetoothActionId(this)
+        }
+        // 先清除持久化标记，避免系统恢复旧的 Activity 状态时重复执行已完成的操作。
+        rememberBluetoothAction(null)
+        when (action) {
+            BluetoothAction.START_MONITORING -> requestStartMonitoring()
+            BluetoothAction.DETECT_CONNECTED_CAR -> detectConnectedCar()
+            BluetoothAction.SCAN_NEARBY -> if (currentPage == Page.VEHICLE) startSelectionScan()
+            null -> Unit
+        }
+    }
+
+    private fun showBluetoothPermissionGuide() {
+        if (bluetoothPermissionDialog?.isShowing == true || isFinishing || isDestroyed) return
+        val needsSettings = bluetoothPermissionSettingsRequired
+        bluetoothPermissionDialog = ui.showDialog(
+            title = "需要附近设备权限",
+            message = if (needsSettings) {
+                "检测车机和后台唤醒需要附近设备权限。请进入本应用的权限设置，允许访问「附近设备」（部分系统显示为「附近的设备」），完成后返回应用。"
+            } else {
+                "检测车机和后台唤醒需要附近设备权限，请授权后使用。"
+            },
+            positive = DialogAction(if (needsSettings) "去设置" else "授权") {
+                if (needsSettings) {
+                    waitingForBluetoothSettings = openAppDetails()
+                    if (!waitingForBluetoothSettings) showBluetoothPermissionGuide()
+                } else {
+                    requestBluetoothPermissions()
+                }
+            },
+            negative = DialogAction("退出") {
+                rememberBluetoothAction(null)
+                finish()
+            },
+            onDismiss = { bluetoothPermissionDialog = null }
+        ).apply {
+            setCancelable(false)
+            setCanceledOnTouchOutside(false)
+        }
+    }
+
+    private fun showBluetoothEnableGuide(action: BluetoothAction) {
+        ui.showDialog(
+            title = "请先打开蓝牙",
+            message = "检测车机和后台唤醒需要打开手机蓝牙。请前往系统设置开启蓝牙，返回后继续刚才的操作。",
+            positive = DialogAction("去设置") {
+                rememberBluetoothAction(action)
+                waitingForBluetoothEnable = openBluetoothSettings()
+                if (!waitingForBluetoothEnable) rememberBluetoothAction(null)
+            },
+            negative = DialogAction("取消")
+        )
+    }
 
     private fun hasPermissions(): Boolean = blePermissions().all {
         checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
@@ -807,49 +1134,25 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_PERMISSIONS) {
-            if (hasPermissions()) {
-                refreshUi()
-                maybeRestoreMonitoring()
-            } else {
-                toast("需要蓝牙权限")
+        if (requestCode != REQ_PERMISSIONS) return
+        requestingBluetoothPermissions = false
+        refreshUi()
+        if (hasPermissions()) {
+            bluetoothPermissionSettingsRequired = false
+            bluetoothPermissionDialog?.dismiss()
+            resumeBluetoothAction()
+            maybeRestoreMonitoring()
+            return
+        }
+        // 仅在有效的申请回调后判断，避免把首次申请或中断的空结果误判为永久拒绝。
+        if (permissions.isNotEmpty() && grantResults.isNotEmpty()) {
+            bluetoothPermissionSettingsRequired = blePermissions().any {
+                checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED &&
+                    !shouldShowRequestPermissionRationale(it)
             }
         }
+        showBluetoothPermissionGuide()
     }
-
-    private fun logRowView(onClick: () -> Unit): TextView =
-        textView("", 14f, Color.parseColor("#1F6FEB")).apply {
-            setPadding(0, dp(6), 0, dp(6))
-            setOnClickListener { onClick() }
-        }
-
-    private fun textView(
-        text: String,
-        size: Float,
-        color: Int,
-        bold: Boolean = false
-    ): TextView = TextView(this).apply {
-        this.text = text
-        textSize = size
-        setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-        setLineSpacing(0f, 1.15f)
-    }
-
-    private fun primaryButton(label: String, onClick: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 16f
-            minHeight = dp(48)
-            setOnClickListener { onClick() }
-        }
-
-    private fun matchWidth(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -858,6 +1161,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        const val ACTION_START_MONITORING = "io.github.zcteo.lynkwake.action.START_MONITORING"
+        const val EXTRA_START_REQUEST_ID = "io.github.zcteo.lynkwake.extra.START_REQUEST_ID"
         private const val REQ_PERMISSIONS = 100
         private const val SELECTION_SCAN_MS = 10_000L
         private val VEHICLE_NAME = Regex("^Lynk&CoVehicle[0-9]+$", RegexOption.IGNORE_CASE)

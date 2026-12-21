@@ -1,18 +1,28 @@
 package io.github.zcteo.lynkwake
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import java.util.UUID
 
 class WakeTileService : TileService() {
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        Prefs.setTileAdded(this, true)
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        Prefs.setTileAdded(this, false)
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        Prefs.setTileAdded(this, true)
         updateTile()
     }
 
@@ -26,30 +36,18 @@ class WakeTileService : TileService() {
             WakeState.scanning = false
             WakeState.status = "已停止"
         } else {
-            if (!hasBlePermissions() ||
-                (Prefs.name(this).isEmpty() && Prefs.address(this).isEmpty())
-            ) {
-                openApp()
-                return
-            }
-            Prefs.setMonitoring(this, true)
-            try {
-                startService(Intent(this, WakeService::class.java))
-                WakeState.status = "正在启动"
-            } catch (e: Exception) {
-                Prefs.setMonitoring(this, false)
-            }
+            // 用户点击时打开页面，由前台 Activity 启动检测，兼容普通 Service 的后台启动限制。
+            openApp()
+            return
         }
         updateTile()
     }
 
-    private fun hasBlePermissions(): Boolean =
-        checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-
     @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openApp() {
         val intent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_START_MONITORING
+            putExtra(MainActivity.EXTRA_START_REQUEST_ID, UUID.randomUUID().toString())
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         try {

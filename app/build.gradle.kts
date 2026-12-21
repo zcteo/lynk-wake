@@ -58,7 +58,7 @@ fun versionCodeFromBaseVersion(versionName: String): Int {
     return major * 10000 + minor * 100 + patch
 }
 
-val baseVersionName = "0.1.1"
+val baseVersionName = "0.2.0"
 val baseVersionCode = versionCodeFromBaseVersion(baseVersionName)
 val shortCommitId = gitShortCommitId(rootProject.projectDir)
 val buildDate = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd"))
@@ -108,6 +108,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

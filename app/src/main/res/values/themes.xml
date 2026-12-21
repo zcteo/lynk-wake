@@ -1,7 +1,10 @@
 <resources>
     <style name="Theme.LynkWake" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">@android:color/white</item>
-        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#505F8E</item>
+        <item name="android:windowBackground">#FAF8FF</item>
+        <item name="android:statusBarColor">#FAF8FF</item>
+        <item name="android:navigationBarColor">#FAF8FF</item>
     </style>
 </resources>

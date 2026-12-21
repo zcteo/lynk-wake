@@ -7,7 +7,12 @@ object Prefs {
     private const val KEY_ADDRESS = "car_address"
     private const val KEY_NAME = "car_name"
     private const val KEY_MONITORING = "monitoring"
+    private const val KEY_PENDING_BLUETOOTH_ACTION_ID = "pending_bluetooth_action_id"
+    private const val KEY_LAST_TILE_START_REQUEST_ID = "last_tile_start_request_id"
     private const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
+    private const val KEY_AUTOSTART_CONFIRMED = "autostart_confirmed"
+    private const val KEY_RECENTS_LOCK_CONFIRMED = "recents_lock_confirmed"
+    private const val KEY_TILE_ADDED = "tile_added"
     private const val KEY_SIGNAL_LOGS = "signal_logs"
     private const val KEY_WAKE_LOGS = "wake_logs"
 
@@ -49,11 +54,51 @@ object Prefs {
         prefs(context).edit().putBoolean(KEY_MONITORING, enabled).apply()
     }
 
+    fun lastTileStartRequestId(context: Context): String? =
+        prefs(context).getString(KEY_LAST_TILE_START_REQUEST_ID, null)
+
+    fun setLastTileStartRequestId(context: Context, requestId: String) {
+        prefs(context).edit().putString(KEY_LAST_TILE_START_REQUEST_ID, requestId).apply()
+    }
+
+    fun pendingBluetoothActionId(context: Context): String? =
+        prefs(context).getString(KEY_PENDING_BLUETOOTH_ACTION_ID, null)
+
+    fun setPendingBluetoothActionId(context: Context, actionId: String?) {
+        val editor = prefs(context).edit()
+        if (actionId == null) editor.remove(KEY_PENDING_BLUETOOTH_ACTION_ID)
+        else editor.putString(KEY_PENDING_BLUETOOTH_ACTION_ID, actionId)
+        editor.apply()
+    }
+
     fun excludeFromRecents(context: Context): Boolean =
         prefs(context).getBoolean(KEY_EXCLUDE_FROM_RECENTS, false)
 
     fun setExcludeFromRecents(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_EXCLUDE_FROM_RECENTS, enabled).apply()
+    }
+
+    // 厂商设置没有通用的状态读取接口，仅记录用户明确作出的确认。
+    fun autostartConfirmed(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTOSTART_CONFIRMED, false)
+
+    fun setAutostartConfirmed(context: Context, confirmed: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTOSTART_CONFIRMED, confirmed).apply()
+    }
+
+    fun recentsLockConfirmed(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RECENTS_LOCK_CONFIRMED, false)
+
+    fun setRecentsLockConfirmed(context: Context, confirmed: Boolean) {
+        prefs(context).edit().putBoolean(KEY_RECENTS_LOCK_CONFIRMED, confirmed).apply()
+    }
+
+    fun tileAdded(context: Context): Boolean? = prefs(context).let {
+        if (it.contains(KEY_TILE_ADDED)) it.getBoolean(KEY_TILE_ADDED, false) else null
+    }
+
+    fun setTileAdded(context: Context, added: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TILE_ADDED, added).apply()
     }
 
     fun signalLogsRaw(context: Context): String =
