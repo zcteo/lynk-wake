@@ -83,11 +83,23 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 
 ### 2.5 息屏临时前台服务提高扫描频率（2026-12-22）
 
-- 背景：Android 蓝牙栈 `ScanManager` 对后台应用息屏扫描强制降级为 `SCAN_MODE_SCREEN_OFF`（512 ms 窗口 / 10240 ms 间隔，约 5%）；`WakeService` 使用 `SCAN_MODE_BALANCED`，只有应用被系统判为前台（`IMPORTANCE_FOREGROUND_SERVICE`）时，息屏才会使用 `SCREEN_OFF_BALANCED`（183 ms / 730 ms，约 25%）。
+- 背景：AOSP 蓝牙栈会将后台应用息屏扫描降为 `SCAN_MODE_SCREEN_OFF`（默认 512 ms 窗口 / 10240 ms 间隔）；前台服务的 `SCAN_MODE_BALANCED` 可对应 `SCREEN_OFF_BALANCED`（默认 183 ms / 730 ms）。厂商可进一步调整参数，本机控制器实测值见下文。
 - `WakeService` 新增 `ACTION_SCREEN_ON` / `ACTION_SCREEN_OFF` 监听：息屏时调用 `startForeground(..., FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)` 临时提升为前台服务，通知渠道 `IMPORTANCE_MIN`（静默、不显示角标）；亮屏时调用 `stopForeground(STOP_FOREGROUND_REMOVE)` 撤销通知并退回普通 Service；服务销毁时同样撤销。
 - Manifest 新增 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE` 权限，`WakeService` 声明 `android:foregroundServiceType="connectedDevice"`；未申请 `POST_NOTIFICATIONS`。
 - 后台提升若被 Android 12+/15+ 或厂商拦截（`ForegroundServiceStartNotAllowedException`、`SecurityException` 等），捕获后继续以普通 Service 按原 10 秒间隔扫描。Android 15+ 的 SAW 豁免要求进程实际显示 `TYPE_APPLICATION_OVERLAY` overlay；使用无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 时不计入 `hasOverlayUi`，可能提升失败。
-- 未新增依赖、未修改版本号；`:app:assembleDebug`、`:app:lintDebug` 通过；**未在真机验证**（需实测息屏/亮屏切换时通知是否撤销、`dumpsys activity services` 中 `WakeService` 的 `isForeground`、扫描间隔与耗电）。
+- 未新增依赖、未修改版本号；`:app:assembleDebug`、`:app:lintDebug` 通过。
+- **2026-12-22 真机复核：不能判为稳定通过。** OPPO `PHY110` / Android 17 上，第一次息屏因 `ACTIVITY_VISIBILITY_GRACE_PERIOD` 放行、`isForeground=true`；但 debug 扫描仍出现 `Suspended`，后续再次息屏时前台提升被 `DENIED`，普通服务随后因应用空闲停止。手动唤醒成功，领克两项数字钥匙服务和 BLE 扫描均启动，**未在实车验证**。
+- **2026-12-22 后续对照：保留临时前台方案。** 仅开启 Android「忽略电池优化」后，连续三轮息屏提升均以 `SYSTEM_ALLOW_LISTED` 放行，亮屏约 2 秒后退回普通服务，但 ColorOS `OplusHansManager` 仍代理暂停 debug 的 BLE 扫描。将本应用「应用详情 → 耗电管理」从「智能优化后台运行」改为「完全允许后台行为」后，再次三轮息屏/亮屏均成功，debug 扫描未再暂停。
+- 手机控制器息屏扫描会短暂使用 `730 ms / 182.5 ms`，随后实际调整到 `3200 ms / 160 ms`；不能把 AOSP 默认参数当成本机的保证，也不能据此承诺发现车机的延迟。仍未测长期耗电和实车发现延迟。
+- 用户要求亮屏没有前台服务常驻通知，因此不采用检测期间持续前台服务；保留「息屏临时提升、亮屏撤销」，补清应用内保活说明、自启动引导和 README 的两层后台设置。新版已通过构建与 lint 并覆盖安装，约 4 分钟持续锁屏观察中扫描未暂停，亮屏约 2 秒后已撤销前台状态。调试版检测当前保留开启；新引导的逐项亮屏点击检查仍待解锁后完成。
+
+### 2.6 区分电池优化豁免与后台运行权限（2026-12-22）
+
+- 保活设置将「忽略电池优化」改为「电池优化豁免」；状态明确为「已豁免 · 后台运行需另行确认」或「未豁免 · 点击申请」，只依据 Android 的实际豁免状态显示，不代表厂商后台限制已全部解除。
+- 已豁免时再次点击会解释两项设置的区别，并提供「打开应用详情」；尚未豁免时继续调用原有系统申请入口。
+- 系统应用详情入口保留在电池优化豁免说明弹窗中，不增加重复的独立按钮；使用标准系统入口，方便检查后台运行、自启动等设置，不自动修改或确认这些设置。
+- 开启检测时的保活提醒同步说明两项设置独立。按用户要求删除独立验证文档，必要的结论保留在本文件。
+- 按用户要求将 `baseVersionName` 从 `0.2.0` 升至 `0.2.1`，由现有计算规则自动得到 versionCode `201`。
 
 ## 3. 关键背景结论（已用真机 adb 验证）
 
@@ -504,9 +516,10 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - [ ] `BootReceiver` 用 `startService` 能否在开机后恢复（未重启手机验证；Android 8+ 后台执行限制/ColorOS 自启动需实测）
 - [x] `WakeTileService` 响应用户点击并打开 Activity 启动检测，PHY110 已验证进程回收后的唤起与再次点击停止；系统「强行停止」后的行为仍未验证
 - [ ] 后台命中车机时从普通 Service 启动领克 `MiuiService` FGS 是否被 Android 12+ 拦截（未实车验证）
-- [ ] 息屏时 `WakeService` 临时提升为 `connectedDevice` 前台服务是否成功（Android 17/OPPO 未验证；失败会退回普通 Service 10 秒间隔）
+- [x] OPPO PHY110 / Android 17：开启 Android 电池优化豁免与 ColorOS「完全允许后台行为」后，三轮息屏临时提升成功、扫描未暂停；缺少后者时前台服务仍可能被厂商冻结，失败回退也不能保证继续扫描
 - [ ] 亮屏后前台通知是否立即撤销、无残留；无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 场景下能否提升成功（未验证）
-- [ ] 息屏临时前台服务（`SCREEN_OFF_BALANCED` 183 ms / 730 ms，约 25%）的实际扫描间隔与耗电（未真机验证）
+- [x] 本机息屏控制器扫描参数：短暂 `730 ms / 182.5 ms` 后调整为 `3200 ms / 160 ms`，不保证 AOSP 默认参数
+- [ ] 息屏持续检测的长期耗电、实车发现延迟及其他机型参数
 - [ ] 1×1 悬浮窗触发系统「正在其他应用的上层显示内容」提示（已在本机确认，非本应用通知）
 
 ### 8.1 GitHub Release 自动发布

@@ -301,7 +301,7 @@ class MainActivity : Activity() {
         }
         accessibilityButton = setting("无障碍保活", "", DashboardIcon.SHIELD) { openAccessibilitySettings() }
         overlayButton = setting("悬浮窗保活", "", DashboardIcon.SHIELD) { handleOverlayKeepAlive() }
-        batteryButton = setting("忽略电池优化", "", DashboardIcon.BATTERY) { handleBatteryOptimization() }
+        batteryButton = setting("电池优化豁免", "", DashboardIcon.BATTERY) { handleBatteryOptimization() }
         autostartView = setting("允许自启动", "", DashboardIcon.SERVICE) { showAutostartGuide() }
         recentsLockView = setting("最近任务锁定", "", DashboardIcon.HISTORY) { showRecentsLockGuide() }
         tileView = setting("快捷开关唤起", "", DashboardIcon.SERVICE) { showTileGuide() }
@@ -321,9 +321,12 @@ class MainActivity : Activity() {
             hideRecentsCheck.performClick()
         }.view)
         ui.section(pageContent, "保活说明",
-            "建议先锁定最近任务，再允许自启动、忽略电池优化。无障碍保活为可选项，仅使用透明悬浮窗，不读取屏幕内容。" +
-                "未开启无障碍时，悬浮窗保活可作为备用；系统可能显示悬浮窗提示。" +
-                "自启动和最近任务锁定需手动确认，修改系统设置后请回来更新确认状态。")
+            "建议先锁定最近任务，再允许后台运行、自启动并忽略电池优化。" +
+                "OPPO / ColorOS 还需在系统应用详情的「耗电管理」中选择「完全允许后台行为」（部分版本为「允许后台活动」），" +
+                "仅忽略电池优化仍可能暂停锁屏扫描。" +
+                "息屏时临时使用静默前台服务保持扫描频率，亮屏后撤销，不保留亮屏常驻通知。" +
+                "无障碍保活为可选项，仅使用透明悬浮窗，不读取屏幕内容；未开启时，悬浮窗保活可作为备用，系统可能显示悬浮窗提示。" +
+                "后台运行、自启动和最近任务锁定需手动确认，修改系统设置后请回来更新确认状态。")
         updateKeepAliveUi()
     }
 
@@ -447,7 +450,7 @@ class MainActivity : Activity() {
     private fun showKeepAliveReminder() {
         val missing = buildList {
             if (!Settings.canDrawOverlays(this@MainActivity)) add("悬浮窗保活：未授权")
-            if (!ignoresBatteryOptimizations()) add("忽略电池优化：未开启")
+            if (!ignoresBatteryOptimizations()) add("电池优化：未豁免")
             if (!Prefs.autostartConfirmed(this@MainActivity)) add("允许自启动：待手动确认")
             if (!Prefs.recentsLockConfirmed(this@MainActivity)) add("最近任务锁定：待手动确认")
             if (Prefs.tileAdded(this@MainActivity) != true) {
@@ -460,7 +463,8 @@ class MainActivity : Activity() {
             title = "完善保活设置",
             message = "后台检测已开启，以下项目尚未完成或确认：\n\n" +
                 missing.joinToString("\n") { "• $it" } +
-                "\n\n自启动和最近任务锁定由你手动确认；修改系统设置后请同步更新。",
+                "\n\n电池优化豁免不代表系统已完全允许后台运行，请在本应用的系统详情中另行检查。" +
+                "自启动和最近任务锁定由你手动确认；修改系统设置后请同步更新。",
             positive = DialogAction("前往设置") { showPage(Page.KEEP_ALIVE) },
             negative = DialogAction("稍后设置")
         )
@@ -488,9 +492,9 @@ class MainActivity : Activity() {
         accessibilityButton.text = if (isAccessibilityServiceEnabled()) "已开启 · 可选" else "未开启 · 可选"
         overlayButton.text = if (Settings.canDrawOverlays(this)) "已授权 · 备用" else "未授权 · 备用"
         batteryButton.text = if (ignoresBatteryOptimizations()) {
-            "已开启"
+            "已豁免 · 后台运行需另行确认"
         } else {
-            "未开启"
+            "未豁免 · 点击申请"
         }
         autostartView.text = if (Prefs.autostartConfirmed(this)) "已手动确认 · 点击修改" else "待手动确认"
         recentsLockView.text = if (Prefs.recentsLockConfirmed(this)) "已手动确认 · 点击修改" else "待手动确认"
@@ -533,7 +537,15 @@ class MainActivity : Activity() {
     private fun handleBatteryOptimization() {
         val powerManager = getSystemService(PowerManager::class.java)
         if (powerManager?.isIgnoringBatteryOptimizations(packageName) == true) {
-            toast("已忽略电池优化")
+            ui.showDialog(
+                title = "仅豁免电池优化",
+                message = "当前已忽略 Android 的电池优化，系统的后台运行限制仍需单独检查。\n\n" +
+                    "OPPO / ColorOS：在本应用的系统「应用详情 → 耗电管理」中选择「完全允许后台行为」（部分版本为「允许后台活动」）。" +
+                    "如果仍为「智能优化后台运行」，锁屏扫描仍可能被暂停。\n\n" +
+                    "应用无法自动读取这项厂商设置，请以系统页面为准。",
+                positive = DialogAction("打开应用详情") { openAppDetails() },
+                negative = DialogAction("知道了")
+            )
             return
         }
         try {
@@ -594,8 +606,10 @@ class MainActivity : Activity() {
     private fun showAutostartGuide() {
         ui.showDialog(
             title = "允许自启动",
-            message = "打开本应用的系统应用详情，允许自启动或后台运行。不同系统的入口可能不同。\n\n" +
-                "应用无法自动读取该设置，请完成设置后回来手动确认；如果之后关闭了该设置，请改为「未设置」。",
+            message = "打开本应用的系统应用详情，允许后台运行和自启动。\n\n" +
+                "OPPO / ColorOS：进入「耗电管理」，选择「完全允许后台行为」（部分版本为「允许后台活动」）。" +
+                "这与「忽略电池优化」是两项设置，只开启电池优化豁免仍可能暂停锁屏扫描。若系统另有自启动开关，也请允许。\n\n" +
+                "不同系统的入口可能不同。应用无法自动读取这些设置，请全部完成后回来手动确认；如果之后关闭了设置，请改为「未设置」。",
             positive = DialogAction("去设置") { openAppDetails() },
             negative = DialogAction("已设置") {
                 Prefs.setAutostartConfirmed(this, true)

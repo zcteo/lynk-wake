@@ -196,8 +196,10 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 
 ### 6.5 保活策略（无障碍仅用于保活悬浮窗）
 
-- 后台服务：`WakeService` 为普通 Service（`START_STICKY`，无常驻通知）；息屏时临时提升为 `connectedDevice` 前台服务（`IMPORTANCE_MIN` 静默通知，亮屏时 `stopForeground(STOP_FOREGROUND_REMOVE)` 撤销），使系统把息屏 BLE 扫描从 `SCAN_MODE_SCREEN_OFF`（512 ms / 10240 ms，5%）提高到 `SCAN_MODE_BALANCED` 对应的 183 ms / 730 ms（约 25%）；提升失败（Android 12+/15+ 后台启动限制、厂商拦截）时捕获异常并退回普通 Service；
-  - 息屏前台提升依赖 `SYSTEM_ALERT_WINDOW` 的 `TYPE_APPLICATION_OVERLAY`（Android 15+ 要求实际显示 overlay 才满足 SAW 豁免）；使用无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 时不计入 `hasOverlayUi`，可能无法提升；
+- 后台服务：`WakeService` 为普通 Service（`START_STICKY`，亮屏无常驻通知）；息屏时临时提升为 `connectedDevice` 前台服务（静默通知，亮屏时 `stopForeground(STOP_FOREGROUND_REMOVE)` 撤销），以避免后台扫描降级；提升失败时捕获异常并退回普通 Service，但回退不保证继续扫描或存活。扫描参数由系统决定，AOSP 默认 `SCREEN_OFF_BALANCED` 为 183 ms / 730 ms，PHY110 实测控制器最终调整为 160 ms / 3200 ms，不要把默认值当作保证；
+  - 息屏后台提升可使用用户授权的「忽略电池优化」豁免（本机三轮记录为 `SYSTEM_ALLOW_LISTED`）。不要只依赖悬浮窗豁免：Android 15+ 要求实际可见的 `TYPE_APPLICATION_OVERLAY`，无障碍 overlay 不计入该条件；
+  - OPPO / ColorOS 还需将本应用「应用详情 → 耗电管理」设为「完全允许后台行为」（部分版本叫「允许后台活动」）。这与 Android 电池优化豁免是两项设置；仅后者不能阻止 `OplusHansManager` 冻结应用、代理暂停 BLE。两项均开启后本机三轮息屏/亮屏通过，详见 `docs/HANDOFF.md` §2.5；
+  - 用户明确要求没有前台服务常驻通知：保留息屏临时提升、亮屏撤销，不替换为检测期间持续前台服务；
   - 由于普通 Service 受 Android 8+ 后台执行限制，开机广播/磁贴里 `startService` 可能被系统拒绝；真机已确认后台约 95 秒仍存活、悬浮窗正常，Boot 未实测
 - 后台检测状态记录：`Prefs.monitoring`；只有记录为 `true` 才自动恢复，无记录/已停止不恢复；
 - 1×1 透明悬浮窗保活：`KeepAliveOverlay`，`WakeService` 运行期间挂载、销毁时移除（1×1、`alpha=0`、不可触摸/焦点）：
@@ -206,7 +208,7 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
   - 两者通过 `KeepAliveOverlay.sync()` 自动切换，`onUnbind/onDestroy` 时回退普通悬浮窗；
 - 开机恢复：`BootReceiver`（`RECEIVE_BOOT_COMPLETED`），仅在 `monitoring == true` 且已选车机时启动 `WakeService`；
 - 快捷设置磁贴：`WakeTileService`（`BIND_QUICK_SETTINGS_TILE`），点击切换后台检测；无权限/未选车机时打开 App；
-- 保活引导：界面提供悬浮窗授权、忽略电池优化（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`）、允许自启动（应用详情）、最近任务锁定说明；
+- 保活引导：界面提供悬浮窗授权、电池优化豁免（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`，明确后台运行仍需单独确认，说明弹窗可打开系统应用详情）、允许自启动和最近任务锁定说明；
 - 最近任务隐藏：`Prefs.exclude_from_recents`，开启后对所有 `ActivityManager.appTasks` 调用 `setExcludeFromRecents(true)`；提示用户先锁定再隐藏；
 - 明确不做：无障碍读屏/自动化、特殊权限/Shizuku、后台静默拉起。
 
