@@ -2,6 +2,10 @@ package io.github.zcteo.lynkwake
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -15,11 +19,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 
 /**
  * Minimal background detector: watches the selected car name/address over BLE and wakes
@@ -34,6 +41,7 @@ class WakeService : Service() {
     private var pauseUntil = 0L
     private var lastWakeElapsed = Long.MIN_VALUE
     private var receiverRegistered = false
+    private var inForeground = false
 
     private val resumeScan = object : Runnable {
         override fun run() {
@@ -43,22 +51,29 @@ class WakeService : Service() {
                 handler.postDelayed(this, remaining)
             } else {
                 WakeState.status = "等待车机信号"
+                syncForegroundState()
                 startScan()
             }
         }
     }
 
-    private val btStateReceiver = object : BroadcastReceiver() {
+    private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
-            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
-                BluetoothAdapter.STATE_ON -> {
-                    WakeState.status = "等待车机信号"
-                    scheduleScan()
+            when (intent?.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                        BluetoothAdapter.STATE_ON -> {
+                            WakeState.status = "等待车机信号"
+                            scheduleScan()
+                        }
+                        BluetoothAdapter.STATE_OFF -> {
+                            stopScan()
+                            WakeState.status = "蓝牙已关闭"
+                        }
+                    }
                 }
-                BluetoothAdapter.STATE_OFF -> {
-                    stopScan()
-                    WakeState.status = "蓝牙已关闭"
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
+                    syncForegroundState()
                 }
             }
         }
@@ -67,11 +82,15 @@ class WakeService : Service() {
     override fun onCreate() {
         super.onCreate()
         WakeState.load(this)
-        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(btStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            registerReceiver(btStateReceiver, filter)
+            registerReceiver(systemReceiver, filter)
         }
         receiverRegistered = true
     }
@@ -102,6 +121,7 @@ class WakeService : Service() {
         Prefs.setMonitoring(this, true)
         WakeState.running = true
         KeepAliveOverlay.sync(this)
+        syncForegroundState()
         if (!scanning) {
             WakeState.status = "等待车机信号"
             scheduleScan()
@@ -236,6 +256,84 @@ class WakeService : Service() {
         WakeLauncher.wake(this, "自动")
     }
 
+    /**
+     * 息屏时临时提升为前台服务，避免系统把后台应用的 BLE 扫描降级到
+     * SCAN_MODE_SCREEN_OFF（512ms/10240ms）；亮屏后立即撤销。
+     */
+    private fun syncForegroundState() {
+        val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        if (interactive) {
+            demoteForeground()
+        } else {
+            promoteForeground()
+        }
+    }
+
+    private fun promoteForeground() {
+        if (inForeground) return
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
+                != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            ensureForegroundChannel()
+            startForeground(
+                FOREGROUND_NOTIFICATION_ID,
+                buildForegroundNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+            inForeground = true
+        } catch (e: Exception) {
+            // 后台启动 FGS 受限（Android 12+/15+ 或厂商拦截）时退回普通 Service 继续扫描
+            Log.w(TAG, "息屏前台服务提升失败，继续后台扫描", e)
+        }
+    }
+
+    private fun demoteForeground() {
+        if (!inForeground) return
+        try {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        inForeground = false
+    }
+
+    private fun ensureForegroundChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(FOREGROUND_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            FOREGROUND_CHANNEL_ID,
+            "息屏扫描",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "仅在息屏时临时启用，用于保持车机广播扫描频率"
+            setShowBadge(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildForegroundNotification(): Notification {
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return Notification.Builder(this, FOREGROUND_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("领克唤醒")
+            .setContentText("息屏扫描中")
+            .setContentIntent(contentIntent)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+    }
+
     @SuppressLint("MissingPermission")
     private fun stopScan() {
         val oldScanner = scanner
@@ -254,12 +352,13 @@ class WakeService : Service() {
     }
 
     override fun onDestroy() {
+        demoteForeground()
         KeepAliveOverlay.detach()
         stopScan()
         handler.removeCallbacksAndMessages(null)
         if (receiverRegistered) {
             try {
-                unregisterReceiver(btStateReceiver)
+                unregisterReceiver(systemReceiver)
             } catch (_: Exception) {
             }
             receiverRegistered = false
@@ -272,6 +371,9 @@ class WakeService : Service() {
 
     companion object {
         const val ACTION_STOP = "io.github.zcteo.lynkwake.STOP"
+        private const val TAG = "LynkWake"
         private const val WAKE_COOLDOWN_MS = 120_000L
+        private const val FOREGROUND_NOTIFICATION_ID = 1001
+        private const val FOREGROUND_CHANNEL_ID = "lynk_wake_screen_off"
     }
 }

@@ -196,7 +196,8 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 
 ### 6.5 保活策略（无障碍仅用于保活悬浮窗）
 
-- 后台服务：`WakeService` 为普通 Service（`START_STICKY`，无前台通知、无通知渠道）；
+- 后台服务：`WakeService` 为普通 Service（`START_STICKY`，无常驻通知）；息屏时临时提升为 `connectedDevice` 前台服务（`IMPORTANCE_MIN` 静默通知，亮屏时 `stopForeground(STOP_FOREGROUND_REMOVE)` 撤销），使系统把息屏 BLE 扫描从 `SCAN_MODE_SCREEN_OFF`（512 ms / 10240 ms，5%）提高到 `SCAN_MODE_BALANCED` 对应的 183 ms / 730 ms（约 25%）；提升失败（Android 12+/15+ 后台启动限制、厂商拦截）时捕获异常并退回普通 Service；
+  - 息屏前台提升依赖 `SYSTEM_ALERT_WINDOW` 的 `TYPE_APPLICATION_OVERLAY`（Android 15+ 要求实际显示 overlay 才满足 SAW 豁免）；使用无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 时不计入 `hasOverlayUi`，可能无法提升；
   - 由于普通 Service 受 Android 8+ 后台执行限制，开机广播/磁贴里 `startService` 可能被系统拒绝；真机已确认后台约 95 秒仍存活、悬浮窗正常，Boot 未实测
 - 后台检测状态记录：`Prefs.monitoring`；只有记录为 `true` 才自动恢复，无记录/已停止不恢复；
 - 1×1 透明悬浮窗保活：`KeepAliveOverlay`，`WakeService` 运行期间挂载、销毁时移除（1×1、`alpha=0`、不可触摸/焦点）：
@@ -214,7 +215,7 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 | 文件 | 职责 |
 | --- | --- |
 | `app/src/main/java/io/github/zcteo/lynkwake/MainActivity.kt` | 权限、车机选择（GATT 已连接 / 附近扫描）、后台检测开关、保活设置、手动唤醒、唤醒结果展示 |
-| `WakeService.kt` | 普通 Service（`START_STICKY`，无前台通知）：按名称+地址扫描 BLE；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟；运行期间挂载 1×1 悬浮窗 |
+| `WakeService.kt` | 普通 Service（`START_STICKY`）：按名称+地址扫描 BLE；息屏时临时提升为 `connectedDevice` 前台服务（亮屏撤销）；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟；运行期间挂载 1×1 悬浮窗 |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` + 5 秒 `bindService` 成功确认 |
 | `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，普通 `SYSTEM_ALERT_WINDOW` 备用） |
 | `KeepAliveA11yService.kt` | 可选无障碍服务：仅挂载 `TYPE_ACCESSIBILITY_OVERLAY`，不读屏 |
@@ -222,7 +223,7 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
 | `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
 | `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败）、持久化最近 100 条信号/唤醒日志（SharedPreferences） |
-| `AndroidManifest.xml` | BLE/开机/电池优化/悬浮窗权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
+| `AndroidManifest.xml` | BLE/前台服务（connectedDevice）/开机/电池优化/悬浮窗权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
 | `.github/workflows/release.yml` | tag 触发自动发布（校验 tag 与 `baseVersionName`，签名、lint、创建 GitHub Release） |
 | `docs/HANDOFF.md` | 交接、构建环境、车边调试步骤、排障、待验证清单 |
 | `docs/BACKGROUND.md` | 参考项目与真机 adb 证据 |

@@ -81,6 +81,14 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 - OPPO PHY110 / Android 17 真机已验证：授权状态进入应用不弹权限框且服务保持关闭；车机页已无权限按钮；手动撤销权限后重新进入会自动申请，允许后服务仍关闭；拒绝后显示必需权限引导，返回键及空白点击不能跳过，「退出」正常关闭应用；永久拒绝提供设置入口；快捷开关发起开启操作、在设置页授权并返回后进入「等待车机信号」，无需重复点击；关闭服务后覆盖安装并恢复页面，不会重放旧的开启请求，新的开启请求仍有效。
 - 本轮未切换手机的全局蓝牙开关，蓝牙关闭引导及开启后恢复待后续验证。`:app:assembleDebug`、`:app:lintDebug` 通过，最新 debug 包已覆盖安装；验证结束后蓝牙权限已允许、debug 后台检测关闭。附近无车机，**未在实车验证**。
 
+### 2.5 息屏临时前台服务提高扫描频率（2026-12-22）
+
+- 背景：Android 蓝牙栈 `ScanManager` 对后台应用息屏扫描强制降级为 `SCAN_MODE_SCREEN_OFF`（512 ms 窗口 / 10240 ms 间隔，约 5%）；`WakeService` 使用 `SCAN_MODE_BALANCED`，只有应用被系统判为前台（`IMPORTANCE_FOREGROUND_SERVICE`）时，息屏才会使用 `SCREEN_OFF_BALANCED`（183 ms / 730 ms，约 25%）。
+- `WakeService` 新增 `ACTION_SCREEN_ON` / `ACTION_SCREEN_OFF` 监听：息屏时调用 `startForeground(..., FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)` 临时提升为前台服务，通知渠道 `IMPORTANCE_MIN`（静默、不显示角标）；亮屏时调用 `stopForeground(STOP_FOREGROUND_REMOVE)` 撤销通知并退回普通 Service；服务销毁时同样撤销。
+- Manifest 新增 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE` 权限，`WakeService` 声明 `android:foregroundServiceType="connectedDevice"`；未申请 `POST_NOTIFICATIONS`。
+- 后台提升若被 Android 12+/15+ 或厂商拦截（`ForegroundServiceStartNotAllowedException`、`SecurityException` 等），捕获后继续以普通 Service 按原 10 秒间隔扫描。Android 15+ 的 SAW 豁免要求进程实际显示 `TYPE_APPLICATION_OVERLAY` overlay；使用无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 时不计入 `hasOverlayUi`，可能提升失败。
+- 未新增依赖、未修改版本号；`:app:assembleDebug`、`:app:lintDebug` 通过；**未在真机验证**（需实测息屏/亮屏切换时通知是否撤销、`dumpsys activity services` 中 `WakeService` 的 `isForeground`、扫描间隔与耗电）。
+
 ## 3. 关键背景结论（已用真机 adb 验证）
 
 详细证据见 [BACKGROUND.md](BACKGROUND.md)。
@@ -196,7 +204,7 @@ DigitalKeyBgService isForeground=true types=0x10
 | --- | --- |
 | `MainActivity.kt` | 五行首页、各二级页面、授权与车机选择、服务开关、保活设置与最近任务隐藏 |
 | `DashboardUi.kt` | 共用卡片、图标、开关与颜色，不依赖 AndroidX |
-| `WakeService.kt` | 普通 Service（`START_STICKY`，无前台通知）：BLE 扫描 → 唤醒领克 App；运行期间挂载 1×1 悬浮窗 |
+| `WakeService.kt` | 普通 Service（`START_STICKY`，无常驻通知）：BLE 扫描 → 唤醒领克 App；运行期间挂载 1×1 悬浮窗；息屏时临时提升为 `connectedDevice` 前台服务，亮屏撤销（见 §2.5） |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` 启动领克 `MiuiService` |
 | `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，普通 `SYSTEM_ALERT_WINDOW` 备用） |
 | `KeepAliveA11yService.kt` | 可选无障碍服务：仅挂载 `TYPE_ACCESSIBILITY_OVERLAY`，不读取屏幕内容 |
@@ -221,8 +229,8 @@ DigitalKeyBgService isForeground=true types=0x10
 
 ### 后台检测 / 唤醒
 
-- `WakeService` 是普通 Service（`START_STICKY`，无前台通知）；Android 8+ 后台执行限制可能停止它，需客户端/保活手段配合
-- 扫描使用 `SCAN_MODE_BALANCED`
+- `WakeService` 是普通 Service（`START_STICKY`，无常驻通知）；Android 8+ 后台执行限制可能停止它，需客户端/保活手段配合
+- 扫描使用 `SCAN_MODE_BALANCED`；息屏时临时提升为 `connectedDevice` 前台服务（见 §2.5），亮屏撤销通知并退回普通 Service
 - `ScanFilter` 同时加入：
   - 名称过滤：`setDeviceName(car_name)`（用于地址轮换）
   - 地址过滤：`setDeviceAddress(car_address)`（兼容旧地址）
@@ -435,7 +443,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 "$ADB" logcat -d -v time | grep -iE 'ForegroundServiceStartNotAllowed|SecurityException|Background start|lynkwake|MiuiService' | tail -100
 ```
 
-- 若是 `ForegroundServiceStartNotAllowedException`：本 App 的 `WakeService` 已改为普通 Service（无前台通知）；从后台启动领克 FGS 可能被 Android 12+ 限制，先看 1×1 悬浮窗是否让进程处于 `floatWindow` 状态并放行，必要时实车验证/调整方案；
+- 若是 `ForegroundServiceStartNotAllowedException`：亮屏时本 App 的 `WakeService` 为普通 Service（无前台通知），从后台启动领克 FGS 可能被 Android 12+ 限制；息屏时 `WakeService` 会临时提升为前台服务，可能更易放行。先看 1×1 悬浮窗是否让进程处于 `floatWindow` 状态并放行，必要时实车验证/调整方案；
 - 若是 `SecurityException` / `Permission Denial`：检查领克 `MiuiService` 是否仍为 exported、是否新增了权限；
 - 如果 `startForegroundService` 失败但 `startService` 也失败，考虑：
   - 让用户手动打开一次领克 App；
@@ -464,6 +472,18 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - 当前实现同时使用名称与地址过滤，并会在新广播出现时更新地址；
 - 如果名称过滤在目标 ROM 上无效（只收到旧地址过滤的结果），需要改为“空 filter + 回调按名称匹配”或维护已核对地址历史（参考 `pocket-car-control` 的 `LynkKeyLink`/`GalaxyKeyAddresses`）。
 
+### 7.5 息屏时扫描间隔仍约 10 秒
+
+- 先确认 `WakeService` 是否成功提升为前台服务：
+
+```bash
+"$ADB" shell 'dumpsys activity services io.github.zcteo.lynkwake.debug' | grep -E 'WakeService|isForeground|foregroundServiceType'
+"$ADB" logcat -d -v time | grep -iE 'LynkWake|ForegroundServiceStartNotAllowed|SecurityException|ScanManager' | tail -80
+```
+
+- 若日志出现 `息屏前台服务提升失败`：检查是否授予「显示在其他应用上层」且当前使用 `TYPE_APPLICATION_OVERLAY`（开启无障碍时会切换为 `TYPE_ACCESSIBILITY_OVERLAY`，Android 15+ 可能不满足 SAW 豁免）；也检查 OPPO 自启动/后台运行/电池优化设置。
+- 若 `isForeground=true` 但系统仍按 10 秒扫描：确认系统没有额外的扫描限流设置，并通过 logcat `ScanManager` 的 `Scan mode update during screen off` 确认实际模式。
+
 ## 8. 已知风险与待验证清单
 
 - [x] 普通第三方 UID 在 Activity 前台时调用 `startForegroundService`：ActivityManager 允许；但 OPPO `OplusAppStartupManager` 会阻止“关联启动”未放行的冷启动（见 §3.4）
@@ -484,6 +504,9 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - [ ] `BootReceiver` 用 `startService` 能否在开机后恢复（未重启手机验证；Android 8+ 后台执行限制/ColorOS 自启动需实测）
 - [x] `WakeTileService` 响应用户点击并打开 Activity 启动检测，PHY110 已验证进程回收后的唤起与再次点击停止；系统「强行停止」后的行为仍未验证
 - [ ] 后台命中车机时从普通 Service 启动领克 `MiuiService` FGS 是否被 Android 12+ 拦截（未实车验证）
+- [ ] 息屏时 `WakeService` 临时提升为 `connectedDevice` 前台服务是否成功（Android 17/OPPO 未验证；失败会退回普通 Service 10 秒间隔）
+- [ ] 亮屏后前台通知是否立即撤销、无残留；无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 场景下能否提升成功（未验证）
+- [ ] 息屏临时前台服务（`SCREEN_OFF_BALANCED` 183 ms / 730 ms，约 25%）的实际扫描间隔与耗电（未真机验证）
 - [ ] 1×1 悬浮窗触发系统「正在其他应用的上层显示内容」提示（已在本机确认，非本应用通知）
 
 ### 8.1 GitHub Release 自动发布
@@ -497,7 +520,8 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 ## 9. 下一步可调参数/代码点
 
 - `WakeService.WAKE_COOLDOWN_MS`：当前 `120_000L`（2 分钟）
-- 扫描模式：当前 `SCAN_MODE_BALANCED`；必要时短时 `LOW_LATENCY`
+- 扫描模式：当前 `SCAN_MODE_BALANCED`；息屏临时前台服务下对应 `SCREEN_OFF_BALANCED`（183 ms / 730 ms）；若需更灵敏可评估 `LOW_LATENCY`（100 ms / 100 ms，耗电高）
+- 息屏前台提升：`WakeService.syncForegroundState()` / `promoteForeground()`；失败日志 tag `LynkWake`
 - 若名称过滤不可靠：改为空 `ScanFilter` + 回调里按 `scanRecord.deviceName`/`device.name` 匹配
 - 若 FGS 启动失败：记录失败原因并考虑 `bindService` 探测（注意 `MiuiService` 实际工作在 `onStartCommand`，纯 bind 可能不够）
 - 若官方 App 被回收：可在访问期间保持 `bindService` 或周期唤醒（会牺牲低功耗）
