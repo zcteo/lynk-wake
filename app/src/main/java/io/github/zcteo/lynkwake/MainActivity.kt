@@ -509,18 +509,8 @@ class MainActivity : Activity() {
     }
 
     private fun handleOverlayKeepAlive() {
-        if (Settings.canDrawOverlays(this)) {
-            if (WakeState.running || Prefs.monitoring(this)) {
-                KeepAliveOverlay.sync(this)
-                if (isAccessibilityServiceEnabled()) {
-                    toast("已开启无障碍保活，悬浮窗保活作为备用")
-                } else {
-                    toast("悬浮窗保活已开启")
-                }
-            } else {
-                toast("已授权，开启后台检测后生效")
-            }
-            return
+        if (Settings.canDrawOverlays(this) && (WakeState.running || Prefs.monitoring(this))) {
+            KeepAliveOverlay.sync(this)
         }
         try {
             startActivity(
@@ -530,7 +520,11 @@ class MainActivity : Activity() {
                 )
             )
         } catch (e: Exception) {
-            openAppDetails()
+            if (Settings.canDrawOverlays(this)) {
+                toast("无法打开悬浮窗设置")
+            } else {
+                openAppDetails()
+            }
         }
     }
 
