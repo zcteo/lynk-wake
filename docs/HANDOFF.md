@@ -21,7 +21,7 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 
 明确不做：
 
-- 不托管官方小组件
+- 不点官方卡片、不处理官方确认弹窗；可选的「车辆状态」锁态检测只读托管领克官方中型卡片的车锁状态（用于已解锁时暂停唤醒）
 - 不读取车况、不点官方卡片、不处理官方确认弹窗
 - 不做穿戴/语音/米家/自动锁车逻辑
 - 不主动连接车机 GATT（只扫描广播）
@@ -108,6 +108,20 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 - 待定方案（方案 3，暂不实施）：把 1×1 保活悬浮窗改为在已授权「显示在其他应用上层」时优先使用 `TYPE_APPLICATION_OVERLAY`，而不是 `TYPE_ACCESSIBILITY_OVERLAY`，以利用 Android 15+ 对 `SYSTEM_ALERT_WINDOW` 且实际显示 `TYPE_APPLICATION_OVERLAY` 的后台 FGS 启动豁免（无障碍 overlay 不计入 `hasOverlayUi`）。代价是可能触发系统“正在其他应用的上层显示内容”提示；需等后续拿到确切的失败信息、确认是后台 FGS 启动限制后再真机验证决定是否实施。
 - 2026-12-23 真机 debug 验证：`:app:assembleDebug`、`:app:lintDebug` 通过；手动唤醒成功，唤醒记录只显示“唤醒成功”，无额外详情；临时把目标包名改为不存在的 `com.lynkco.customer.nonexistent` 并在 `WakeService.onStartCommand` 主动触发一次自动唤醒，观察到 6 条独立 `自动：失败` 记录（初始 + 5 次重试，间隔约 1 秒），每条详情均为 `bindService 返回 false；WakeService：普通后台服务；尝试时屏幕：亮屏/未锁屏；尝试时悬浮窗：无（普通悬浮窗权限：未授权）`；测试后已恢复代码和 debug 数据。
 - 按用户要求将 `baseVersionName` 从 `0.2.1` 升至 `0.2.2`，由现有计算规则自动得到 versionCode `202`；未在真实车机/锁屏冷启动场景复现失败，真实失败原因与方案 3 是否实施仍需实车验证。
+
+### 2.8 车辆锁态检测（2026-12-23）
+
+- 需求：车辆已解锁时不要再持续唤醒领克 App（非常耗电）；检测到已解锁暂停唤醒，直到检测到车辆锁定或车机蓝牙信号消失后恢复。
+- 新增 `LynkCardMonitor.kt`：使用 `AppWidgetHost`（`HOST_ID = 0x4c57`，只创建 view、不加入窗口）只读托管用户授权的领克官方桌面中型卡片（`com.lynkco.vehicle.widget.ListWidgetProvider`）。`createView` 之后调用 `startListening`，才能拿到系统缓存的当前 RemoteViews；不点击、不修改卡片（卡片视图仅在「车辆状态」页只读展示）。
+- 锁态解析沿用 `pocket-car-control` 的证据规则：遍历 `fr_unlock` / `fr_window` / `fr_kjck` / `fr_ccqk` 槽位；优先用领克官方锁图标（`ic_ck_js_off*` / `ic_ck_js_on*`、`icon_usp_car_control_lock_close/open`）的 96×96 归一化像素比对，其次用 contentDescription 文本（「车门已解锁」等）；两者冲突、处于加载/确认态或均无法识别时返回 `UNKNOWN`，不猜测、不改变暂停状态。
+- `WakeService` 行为：卡片回调 `UNLOCKED` → `pausedForUnlock = true`，收到车机广播只更新信号记录、不唤醒领克 App（仍保持低功耗 BLE 扫描以观察信号是否消失）；卡片回调 `LOCKED` → 解除暂停；解锁暂停期间连续 `UNLOCK_SIGNAL_LOST_MS = 60_000L` 未收到车机广播 → 解除暂停；若之后再次唤醒时卡片仍显示已解锁，则本次唤醒后重新进入暂停，避免信号短暂消失导致反复唤醒。
+- 绑定流程：首页「车辆状态」→ 绑定领克官方卡片；`AppWidgetManager.bindAppWidgetIdIfAllowed` 失败时启动 `ACTION_APPWIDGET_BIND` 系统授权页；Manifest 声明 `BIND_APPWIDGET`（`tools:ignore="ProtectedPermissions"`）。绑定/移除后通过 `WakeService.ACTION_RELOAD_CARD` 让运行中的服务重建卡片会话；`Prefs.widgetId` 保存 appWidgetId。
+- 界面展示：仅「车辆状态」页面只读展示同一个 `AppWidgetHostView`（155dp 高，拦截触摸不转发给官方按钮），位于绑定/移除按钮之后、说明之前；`LynkCardMonitor` 为进程内单实例，Activity 与 `WakeService` 共用同一 host。
+- 界面合并（2026-12-23）：首页「选择车机」与「车辆锁态检测」合并为「车辆状态」；「车辆状态」页包含当前车辆（车机名 · 锁态）、检测已连接车机、扫描附近车机、绑定/移除卡片、卡片只读预览和说明；扫描附近车机结果改为弹窗列表；“绑定领克官方卡片”与“移除卡片绑定”按是否已绑定互斥显示且使用同一图标；首页锁态只显示状态本身（如「已锁定」）。
+- 界面调整（2026-12-24）：按用户要求将「车辆状态」页的「当前车机」「当前锁态」两张卡片合并为一张「当前车辆」卡片，副标题显示「车机名 · 锁态」（如 `Lynk&CoVehicle123 · 已锁定`）；首页「车辆状态」入口副标题逻辑保持不变。
+- 未绑定卡片、未授权或读不到锁态时完全保持原有唤醒逻辑。
+- 2026-12-23 本机（OPPO PHY110 / Android 17，领克 4.3.3）debug 验证：`:app:assembleDebug`、`:app:lintDebug` 通过；在「车辆状态」点击绑定后系统 `AllowBindAppWidgetActivity` 弹窗正常，确认后 `dumpsys appwidget` 显示卡片绑定到 hostId `0x4c57`（19543）；开启检测后日志出现 `LynkCard: card lock state -> LOCKED`，页面只读展示出官方卡片；验证后已关闭 debug 后台检测，卡片绑定保留在 debug 应用中。
+- **未在实车验证**：车辆解锁/锁定切换时卡片回读与暂停/恢复时序、蓝牙信号消失 1 分钟恢复、release 构建。
 
 ## 3. 关键背景结论（已用真机 adb 验证）
 
@@ -224,16 +238,17 @@ DigitalKeyBgService isForeground=true types=0x10
 | --- | --- |
 | `MainActivity.kt` | 五行首页、各二级页面、授权与车机选择、服务开关、保活设置与最近任务隐藏 |
 | `DashboardUi.kt` | 共用卡片、图标、开关与颜色，不依赖 AndroidX |
-| `WakeService.kt` | 普通 Service（`START_STICKY`，无常驻通知）：BLE 扫描 → 唤醒领克 App；自动唤醒失败后 1 秒间隔独立重试最多 5 次；运行期间挂载 1×1 悬浮窗；息屏时临时提升为 `connectedDevice` 前台服务，亮屏撤销（见 §2.5） |
+| `WakeService.kt` | 普通 Service（`START_STICKY`，无常驻通知）：BLE 扫描 → 唤醒领克 App；自动唤醒失败后 1 秒间隔独立重试最多 5 次；车辆已解锁时暂停唤醒（卡片锁定或信号消失 1 分钟后恢复）；运行期间挂载 1×1 悬浮窗；息屏时临时提升为 `connectedDevice` 前台服务，亮屏撤销（见 §2.5） |
+| `LynkCardMonitor.kt` | 只读托管领克官方中型卡片（`AppWidgetHost`），绑定/解绑与锁态解析（图标像素 + contentDescription） |
 | `WakeLauncher.kt` | 共用唤醒链路：`wake` 单次独立唤醒并单独记录成功/失败原因，不做重试或结果合并 |
 | `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，普通 `SYSTEM_ALERT_WINDOW` 备用） |
 | `KeepAliveA11yService.kt` | 可选无障碍服务：仅挂载 `TYPE_ACCESSIBILITY_OVERLAY`，不读取屏幕内容 |
 | `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
-| `Prefs.kt` | 车机、后台检测、最近任务隐藏、自启动/锁定手动确认、磁贴添加状态与持久化记录 |
-| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果；SharedPreferences 持久化最近 100 条信号/唤醒日志（含唤醒失败详情，点击界面可查看） |
+| `Prefs.kt` | 车机、后台检测、卡片绑定 id（`widget_id`）、最近任务隐藏、自启动/锁定手动确认、磁贴添加状态与持久化记录 |
+| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果、卡片锁态与解锁暂停标记；SharedPreferences 持久化最近 100 条信号/唤醒日志（含唤醒失败详情，点击界面可查看） |
 
-### 选择车机
+### 车辆状态（车机选择与锁态检测）
 
 1. **检测已连接车机（推荐）**
    - 读取 GATT / GATT_SERVER 已连接设备
@@ -267,6 +282,7 @@ startForegroundService(intent)
 
   - `startForegroundService` 抛异常时回退一次 `startService(intent)`；异常原因会随该次失败写入唤醒记录
   - 暂停扫描 2 分钟（`WAKE_COOLDOWN_MS = 120_000L`），降低耗电和重复唤醒
+  - 车辆已解锁时暂停自动唤醒：卡片锁态为 `UNLOCKED` 时收到广播只记录信号、不唤醒；卡片变 `LOCKED` 或车机信号持续 `UNLOCK_SIGNAL_LOST_MS = 60_000L` 消失后恢复；未绑定卡片或锁态未知时保持原逻辑（见 §2.8）
   - 2 分钟后自动恢复扫描
 - 扫描回调发现新地址时会把保存的 `car_address` 更新为新地址（兼容 RPA）
 - 后台检测状态记录（持久化）：
@@ -529,6 +545,8 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 - [x] 本机息屏控制器扫描参数：短暂 `730 ms / 182.5 ms` 后调整为 `3200 ms / 160 ms`，不保证 AOSP 默认参数
 - [ ] 息屏持续检测的长期耗电、实车发现延迟及其他机型参数
 - [ ] 1×1 悬浮窗触发系统「正在其他应用的上层显示内容」提示（已在本机确认，非本应用通知）
+- [x] 车辆锁态检测（本机 debug）：`ACTION_APPWIDGET_BIND` 授权页、`AppWidgetHost` 绑定 hostId `0x4c57`、后台 Service 收到领克卡片更新并解析 `LOCKED`、页面只读展示官方卡片
+- [ ] 车辆锁态检测（实车待验证）：解锁/锁定切换时锁态回读、解锁暂停与锁定/信号消失 1 分钟恢复的时序、release 构建
 
 ### 8.1 GitHub Release 自动发布
 

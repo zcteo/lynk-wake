@@ -42,6 +42,11 @@ class WakeService : Service() {
     private var lastWakeElapsed = Long.MIN_VALUE
     private var receiverRegistered = false
     private var inForeground = false
+    private var cardSubscribed = false
+    private val cardListener: (LynkCardMonitor.LockState) -> Unit = { state -> onCardLockState(state) }
+    private var pausedForUnlock = false
+    private var scanStartedWall = 0L
+    private var unlockPauseStartedWall = 0L
 
     private val resumeScan = object : Runnable {
         override fun run() {
@@ -50,11 +55,37 @@ class WakeService : Service() {
             if (remaining > 0L) {
                 handler.postDelayed(this, remaining)
             } else {
-                WakeState.status = "等待车机信号"
+                WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
                 syncForegroundState()
                 startScan()
             }
         }
+    }
+
+    private val signalLostCheck = object : Runnable {
+        override fun run() {
+            if (!WakeState.running || !pausedForUnlock || !scanning) return
+            val now = System.currentTimeMillis()
+            val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
+            val elapsed = now - last
+            if (elapsed >= UNLOCK_SIGNAL_LOST_MS) {
+                pausedForUnlock = false
+                unlockPauseStartedWall = 0L
+                WakeState.pausedByUnlock = false
+                WakeState.status = "车机信号消失，恢复自动唤醒"
+            } else {
+                handler.postDelayed(this, UNLOCK_SIGNAL_LOST_MS - elapsed)
+            }
+        }
+    }
+
+    private fun scheduleSignalLostCheck() {
+        if (!pausedForUnlock || !scanning) return
+        val now = System.currentTimeMillis()
+        val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
+        val remaining = (UNLOCK_SIGNAL_LOST_MS - (now - last)).coerceAtLeast(0L)
+        handler.removeCallbacks(signalLostCheck)
+        handler.postDelayed(signalLostCheck, remaining)
     }
 
     private val systemReceiver = object : BroadcastReceiver() {
@@ -63,7 +94,7 @@ class WakeService : Service() {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                         BluetoothAdapter.STATE_ON -> {
-                            WakeState.status = "等待车机信号"
+                            WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
                             scheduleScan()
                         }
                         BluetoothAdapter.STATE_OFF -> {
@@ -98,6 +129,14 @@ class WakeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RELOAD_CARD) {
+            if (WakeState.running) {
+                reloadCardSession()
+                return START_STICKY
+            }
+            if (Prefs.monitoringState(this) != true) return START_NOT_STICKY
+            // 服务已停止但记录仍为运行中：继续走正常启动流程。
+        }
         if (intent?.action == ACTION_STOP) {
             Prefs.setMonitoring(this, false)
             stopSelf()
@@ -120,10 +159,11 @@ class WakeService : Service() {
 
         Prefs.setMonitoring(this, true)
         WakeState.running = true
+        startCardSession()
         KeepAliveOverlay.sync(this)
         syncForegroundState()
         if (!scanning) {
-            WakeState.status = "等待车机信号"
+            WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
             scheduleScan()
         }
         return START_STICKY
@@ -209,7 +249,9 @@ class WakeService : Service() {
             scanCallback = callback
             scanning = true
             WakeState.scanning = true
-            WakeState.status = "等待车机信号"
+            scanStartedWall = System.currentTimeMillis()
+            WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
+            if (pausedForUnlock) scheduleSignalLostCheck()
         } catch (e: Exception) {
             WakeState.status = "启动扫描失败：${e.message ?: e.javaClass.simpleName}"
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
@@ -238,6 +280,12 @@ class WakeService : Service() {
         WakeState.lastRssi = result.rssi
         WakeState.addSignalLog(this, wallNow, result.rssi)
 
+        if (pausedForUnlock) {
+            WakeState.status = "车辆已解锁，暂停唤醒"
+            scheduleSignalLostCheck()
+            return
+        }
+
         if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WAKE_COOLDOWN_MS) {
             WakeState.status = "已发现车机 ${result.rssi} dBm"
             return
@@ -249,6 +297,11 @@ class WakeService : Service() {
         WakeState.status = "正在唤醒领克 App"
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
+        if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
+            pausedForUnlock = true
+            unlockPauseStartedWall = System.currentTimeMillis()
+            WakeState.pausedByUnlock = true
+        }
         wakeOfficialApp(0)
     }
 
@@ -258,7 +311,11 @@ class WakeService : Service() {
         WakeLauncher.wake(this, "自动", diagnostics) { success, _ ->
             if (!WakeState.running) return@wake
             if (success) {
-                WakeState.status = "已唤醒领克 App，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
+                WakeState.status = if (pausedForUnlock) {
+                    "已唤醒领克 App，车辆已解锁，暂停唤醒"
+                } else {
+                    "已唤醒领克 App，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
+                }
             } else if (retryCount < WAKE_MAX_RETRIES) {
                 WakeState.status = "唤醒失败，${WAKE_RETRY_DELAY_MS / 1000} 秒后重试"
                 handler.postDelayed({ wakeOfficialApp(retryCount + 1) }, WAKE_RETRY_DELAY_MS)
@@ -361,9 +418,18 @@ class WakeService : Service() {
             }
         }
         handler.removeCallbacks(resumeScan)
+        handler.removeCallbacks(signalLostCheck)
     }
 
     override fun onDestroy() {
+        if (cardSubscribed) {
+            LynkCardMonitor.unsubscribe(cardListener)
+            cardSubscribed = false
+        }
+        pausedForUnlock = false
+        unlockPauseStartedWall = 0L
+        WakeState.pausedByUnlock = false
+        WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
         demoteForeground()
         KeepAliveOverlay.detach()
         stopScan()
@@ -381,10 +447,51 @@ class WakeService : Service() {
         super.onDestroy()
     }
 
+    private fun startCardSession() {
+        if (cardSubscribed) return
+        cardSubscribed = true
+        LynkCardMonitor.subscribe(this, cardListener)
+    }
+
+    private fun reloadCardSession() {
+        pausedForUnlock = false
+        unlockPauseStartedWall = 0L
+        WakeState.pausedByUnlock = false
+        LynkCardMonitor.releaseHost()
+        cardSubscribed = true
+        LynkCardMonitor.subscribe(this, cardListener)
+    }
+
+    private fun onCardLockState(state: LynkCardMonitor.LockState) {
+        WakeState.lockState = state
+        when (state) {
+            LynkCardMonitor.LockState.UNLOCKED -> {
+                if (!pausedForUnlock) {
+                    pausedForUnlock = true
+                    unlockPauseStartedWall = System.currentTimeMillis()
+                }
+                WakeState.pausedByUnlock = true
+                WakeState.status = "车辆已解锁，暂停唤醒"
+                if (scanning) scheduleSignalLostCheck()
+            }
+            LynkCardMonitor.LockState.LOCKED -> {
+                val wasPaused = pausedForUnlock
+                pausedForUnlock = false
+                unlockPauseStartedWall = 0L
+                WakeState.pausedByUnlock = false
+                handler.removeCallbacks(signalLostCheck)
+                if (wasPaused) WakeState.status = "车辆已锁定，恢复自动唤醒"
+            }
+            LynkCardMonitor.LockState.UNKNOWN -> Unit
+        }
+    }
+
     companion object {
         const val ACTION_STOP = "io.github.zcteo.lynkwake.STOP"
+        const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
         private const val TAG = "LynkWake"
         private const val WAKE_COOLDOWN_MS = 120_000L
+        private const val UNLOCK_SIGNAL_LOST_MS = 60_000L
         private const val WAKE_RETRY_DELAY_MS = 1_000L
         private const val WAKE_MAX_RETRIES = 5
         private const val FOREGROUND_NOTIFICATION_ID = 1001

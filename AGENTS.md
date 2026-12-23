@@ -15,7 +15,7 @@
 
 明确不做、不要主动扩 scope：
 
-- 不托管官方小组件、不读取车况、不点官方卡片、不处理官方确认弹窗；
+- 除「车辆状态」页中的锁态检测外，不托管官方小组件、不读取车况、不点官方卡片、不处理官方确认弹窗；锁态检测只读托管领克官方中型卡片的车锁状态（用于已解锁时暂停唤醒），不点击/修改卡片、不读取其他车况；
 - 不做穿戴/语音/米家/自动解锁/自动锁车逻辑；
 - 不主动连接车机 GATT，只扫描 BLE 广播；
 - 不使用无障碍读屏/自动化、不后台静默拉起 Activity；允许 1×1 透明悬浮窗保活（可选：开启无障碍服务时用 `TYPE_ACCESSIBILITY_OVERLAY`，不读取屏幕内容、不处理无障碍事件；未开启时回退 `TYPE_APPLICATION_OVERLAY`，需用户授权「显示在其他应用上层」）；
@@ -212,20 +212,32 @@ com.lynkco.customer/com.geely.snc.digitalkey.base.service.DigitalKeyBgService
 - 最近任务隐藏：`Prefs.exclude_from_recents`，开启后对所有 `ActivityManager.appTasks` 调用 `setExcludeFromRecents(true)`；提示用户先锁定再隐藏；
 - 明确不做：无障碍读屏/自动化、特殊权限/Shizuku、后台静默拉起。
 
+### 6.6 车辆锁态检测（2026-12-23）
+
+- 目的：车辆已解锁时不要每 2 分钟持续唤醒领克 App（耗电）。用户可在首页「车辆状态」页绑定领克官方桌面中型卡片（`com.lynkco.vehicle.widget.ListWidgetProvider`）。
+- 实现：`LynkCardMonitor` 使用 `AppWidgetHost`（`HOST_ID = 0x4c57`）只读托管已授权的 card，`createView` 后 `startListening`；除「车辆状态」页只读展示外不把视图加入其他窗口，不点击、不修改卡片。
+- 锁态解析：遍历 `fr_unlock` / `fr_window` / `fr_kjck` / `fr_ccqk` 槽位，优先用官方锁图标（`ic_ck_js_off*`/`ic_ck_js_on*`、`icon_usp_car_control_lock_close/open`）的 96×96 像素与当前图标比对，其次用 contentDescription（「车门已解锁」等）；冲突或无法识别为 `UNKNOWN`，不猜测。
+- 暂停规则：卡片显示 `UNLOCKED` 时 `WakeService` 暂停自动唤醒（仍保持低功耗 BLE 扫描，不停止扫描）；卡片显示 `LOCKED` 时恢复；解锁暂停期间车机蓝牙信号持续 `UNLOCK_SIGNAL_LOST_MS = 60_000L` 消失后恢复。未绑定卡片或锁态未知时保持原唤醒逻辑。
+- 绑定流程：`AppWidgetManager.bindAppWidgetIdIfAllowed` 失败时启动 `ACTION_APPWIDGET_BIND` 系统授权页；Manifest 声明 `BIND_APPWIDGET`（`tools:ignore="ProtectedPermissions"`）；绑定/解绑后通过 `WakeService.ACTION_RELOAD_CARD` 通知运行中的服务重建卡片会话。
+- 界面展示：仅「车辆状态」页面只读展示同一个 `AppWidgetHostView`（155dp 高，拦截触摸不转发给官方按钮），位置在绑定/移除按钮之后、说明之前；`LynkCardMonitor` 进程内单实例，Activity 与 WakeService 共用同一 host。
+- 首页与「车辆状态」页：首页只有一个「车辆状态」入口（原「选择车机」与「车辆锁态检测」合并）；首页锁态只显示「已锁定 / 已解锁」；已绑定时只显示「移除卡片绑定」，未绑定时只显示「绑定领克官方卡片」；「扫描附近车机」结果用弹窗显示。
+- 2026-12-23 本机 debug 验证：`AllowBindAppWidgetActivity` 授权弹窗、`dumpsys appwidget` 绑定到 hostId `0x4c57`、`LynkCard: card lock state -> LOCKED`、页面只读展示官方卡片均正常；`WakeService` 测试后已关闭。解锁/锁定切换与暂停/恢复时序尚未在实车验证。
+
 ## 7. 代码结构
 
 | 文件 | 职责 |
 | --- | --- |
-| `app/src/main/java/io/github/zcteo/lynkwake/MainActivity.kt` | 权限、车机选择（GATT 已连接 / 附近扫描）、后台检测开关、保活设置、手动唤醒、唤醒结果展示 |
-| `WakeService.kt` | 普通 Service（`START_STICKY`）：按名称+地址扫描 BLE；息屏时临时提升为 `connectedDevice` 前台服务（亮屏撤销）；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟；运行期间挂载 1×1 悬浮窗 |
+| `app/src/main/java/io/github/zcteo/lynkwake/MainActivity.kt` | 权限、车辆状态（车机选择 / 扫描结果弹窗 / 锁态检测与卡片预览）、后台检测开关、保活设置、手动唤醒、唤醒结果展示 |
+| `WakeService.kt` | 普通 Service（`START_STICKY`）：按名称+地址扫描 BLE；息屏时临时提升为 `connectedDevice` 前台服务（亮屏撤销）；发现车机广播后调用 `WakeLauncher`；唤醒后暂停扫描 2 分钟；车辆已解锁时暂停唤醒（卡片锁定或信号消失 1 分钟后恢复）；运行期间挂载 1×1 悬浮窗 |
+| `LynkCardMonitor.kt` | 只读托管领克官方中型卡片（`AppWidgetHost`），绑定/解绑与锁态解析（图标像素 + contentDescription） |
 | `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` + 5 秒 `bindService` 成功确认 |
 | `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，普通 `SYSTEM_ALERT_WINDOW` 备用） |
 | `KeepAliveA11yService.kt` | 可选无障碍服务：仅挂载 `TYPE_ACCESSIBILITY_OVERLAY`，不读屏 |
 | `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
-| `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`exclude_from_recents` |
-| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败）、持久化最近 100 条信号/唤醒日志（SharedPreferences） |
-| `AndroidManifest.xml` | BLE/前台服务（connectedDevice）/开机/电池优化/悬浮窗权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
+| `Prefs.kt` | `car_name`、`car_address`、`monitoring`（后台检测状态记录）、`widget_id`（领克卡片绑定 id）、`exclude_from_recents` |
+| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果（`lastWakeSuccess` 为空/成功/失败）、卡片锁态与解锁暂停标记、持久化最近 100 条信号/唤醒日志（SharedPreferences） |
+| `AndroidManifest.xml` | BLE/前台服务（connectedDevice）/开机/电池优化/悬浮窗/BIND_APPWIDGET 权限、`<queries>` 包可见性、`WakeService`、`BootReceiver`、`WakeTileService` |
 | `.github/workflows/release.yml` | tag 触发自动发布（校验 tag 与 `baseVersionName`，签名、lint、创建 GitHub Release） |
 | `docs/HANDOFF.md` | 交接、构建环境、车边调试步骤、排障、待验证清单 |
 | `docs/BACKGROUND.md` | 参考项目与真机 adb 证据 |

@@ -1,5 +1,6 @@
 package io.github.zcteo.lynkwake
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 
 object Prefs {
@@ -15,6 +16,7 @@ object Prefs {
     private const val KEY_TILE_ADDED = "tile_added"
     private const val KEY_SIGNAL_LOGS = "signal_logs"
     private const val KEY_WAKE_LOGS = "wake_logs"
+    private const val KEY_WIDGET_ID = "widget_id"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -106,6 +108,13 @@ object Prefs {
 
     fun setSignalLogsRaw(context: Context, value: String) {
         prefs(context).edit().putString(KEY_SIGNAL_LOGS, value).apply()
+    }
+
+    fun widgetId(context: Context): Int =
+        prefs(context).getInt(KEY_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+
+    fun setWidgetId(context: Context, widgetId: Int) {
+        prefs(context).edit().putInt(KEY_WIDGET_ID, widgetId).apply()
     }
 
     fun wakeLogsRaw(context: Context): String =

@@ -7,6 +7,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Dialog
 import android.app.StatusBarManager
+import android.appwidget.AppWidgetManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -30,6 +31,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
@@ -56,7 +58,6 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var signalLogView: TextView
     private lateinit var wakeLogView: TextView
-    private lateinit var deviceList: LinearLayout
     private lateinit var scanButton: TextView
     private lateinit var serviceSwitch: DashboardSwitch
     private lateinit var accessibilityButton: TextView
@@ -67,6 +68,8 @@ class MainActivity : Activity() {
     private lateinit var tileView: TextView
     private lateinit var hideRecentsCheck: DashboardSwitch
     private lateinit var logList: LinearLayout
+    private var shownCardView: View? = null
+    private var pendingWidgetBindId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     private var displayedLogs: List<*>? = null
     private var currentPage = Page.HOME
     private val backCallback = if (Build.VERSION.SDK_INT >= 33) {
@@ -102,11 +105,7 @@ class MainActivity : Activity() {
     private val selectionTimeout = Runnable {
         if (selectionScanning) {
             stopSelectionScan()
-            if (groupedDevices().isEmpty()) {
-                toast("未发现 Lynk&CoVehicle 设备，请靠近车机或先在领克 App 连接钥匙")
-            } else {
-                toast("扫描结束")
-            }
+            showScanResults()
         }
     }
 
@@ -125,6 +124,9 @@ class MainActivity : Activity() {
         waitingForBluetoothEnable = savedInstanceState?.getBoolean("bluetooth_enable") == true
         bluetoothPermissionCheckStarted = savedInstanceState?.getBoolean("bluetooth_permission_checked") == true
         bluetoothPermissionSettingsRequired = savedInstanceState?.getBoolean("bluetooth_permission_settings") == true
+        pendingWidgetBindId = savedInstanceState?.getInt(
+            "pending_widget_bind_id", AppWidgetManager.INVALID_APPWIDGET_ID
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
         window.setDecorFitsSystemWindows(false)
         val restoredPage = savedInstanceState?.getString("page")?.let { value ->
             Page.entries.firstOrNull { it.name == value }
@@ -158,6 +160,7 @@ class MainActivity : Activity() {
         outState.putBoolean("bluetooth_enable", waitingForBluetoothEnable)
         outState.putBoolean("bluetooth_permission_checked", bluetoothPermissionCheckStarted)
         outState.putBoolean("bluetooth_permission_settings", bluetoothPermissionSettingsRequired)
+        outState.putInt("pending_widget_bind_id", pendingWidgetBindId)
         super.onSaveInstanceState(outState)
     }
 
@@ -169,6 +172,7 @@ class MainActivity : Activity() {
     private fun showPage(page: Page) {
         ui.dismissDialog()
         stopSelectionScan()
+        detachHostedCard()
         currentPage = page
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
@@ -188,7 +192,7 @@ class MainActivity : Activity() {
         }
         val title = when (page) {
             Page.HOME -> "领克唤醒"
-            Page.VEHICLE -> "选择车机"
+            Page.VEHICLE -> "车辆状态"
             Page.SIGNAL_LOGS -> "扫描记录"
             Page.WAKE_LOGS -> "唤醒记录"
             Page.KEEP_ALIVE -> "保活设置"
@@ -237,7 +241,7 @@ class MainActivity : Activity() {
         statusView = service.subtitle
         ui.add(pageContent, service.view)
 
-        val vehicle = ui.entry("选择车机", "", DashboardIcon.CAR) { showPage(Page.VEHICLE) }
+        val vehicle = ui.entry("车辆状态", "", DashboardIcon.CAR) { showPage(Page.VEHICLE) }
         addressView = vehicle.subtitle
         ui.add(pageContent, vehicle.view)
 
@@ -263,20 +267,61 @@ class MainActivity : Activity() {
     }
 
     private fun buildVehiclePage() {
-        val selected = ui.entry("当前车机", "", DashboardIcon.CAR)
+        val selected = ui.entry("当前车辆", "", DashboardIcon.CAR, showArrow = false)
         addressView = selected.subtitle
         ui.add(pageContent, selected.view)
+
         ui.add(pageContent, ui.entry("检测已连接车机", "从已连接的数字钥匙中选择", DashboardIcon.CAR) {
             detectConnectedCar()
         }.view)
         val scan = ui.entry("扫描附近车机", "扫描附近车机（10 秒）", DashboardIcon.SCAN) {
-            if (selectionScanning) stopSelectionScan() else startSelectionScan()
+            if (selectionScanning) {
+                stopSelectionScan()
+                showScanResults()
+            } else {
+                startSelectionScan()
+            }
         }
         scanButton = scan.subtitle
         ui.add(pageContent, scan.view)
-        deviceList = ui.column()
-        ui.add(pageContent, deviceList)
-        renderDevices()
+
+        if (Prefs.widgetId(this) == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            ui.add(pageContent, ui.entry("绑定领克官方卡片", "从官方桌面中型卡片读取车锁状态", DashboardIcon.CAR) {
+                bindLynkCard()
+            }.view)
+        } else {
+            ui.add(pageContent, ui.entry("移除卡片绑定", "不再读取锁态，恢复持续唤醒", DashboardIcon.CAR) {
+                confirmRemoveLynkCard()
+            }.view)
+        }
+
+        val cardView = LynkCardMonitor.hostView(this)
+        if (cardView != null) {
+            (cardView.parent as? ViewGroup)?.removeView(cardView)
+            val preview = FrameLayout(this)
+            preview.addView(cardView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            pageContent.addView(preview, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(LynkCardMonitor.HEIGHT_DP)
+            ).apply { bottomMargin = dp(8) })
+            shownCardView = cardView
+            ui.add(pageContent, ui.text("只读展示领克官方卡片，不可在此操作", 12f, DashboardUi.MUTED).apply {
+                setPadding(dp(8), 0, dp(8), dp(6))
+            })
+        } else {
+            shownCardView = null
+            if (Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                ui.section(pageContent, "官方卡片预览", "正在读取领克官方卡片…")
+            } else {
+                ui.section(pageContent, "官方卡片预览", "未绑定卡片。请先在桌面添加领克官方中型卡片，再点击上方绑定。")
+            }
+        }
+
+        ui.section(pageContent, "说明",
+            "绑定后读取领克官方桌面中型卡片的车锁状态：" +
+                "检测到已解锁时暂停唤醒领克 App，直到卡片显示已锁定，或车机蓝牙信号持续 1 分钟消失后恢复自动唤醒。" +
+                "未绑定或读不到锁态时保持原有唤醒逻辑。本功能只读卡片状态，不点击、不修改领克卡片。")
     }
 
     private fun buildLogPage() {
@@ -333,11 +378,15 @@ class MainActivity : Activity() {
     private fun buildHelpPage() {
         ui.section(pageContent, "如何使用",
             "1. 在领克 App 中绑定数字钥匙，并开启接近解锁、远离上锁\n" +
-                "2. 在「选择车机」中检测已连接车机，或靠近车辆扫描选择\n" +
+                "2. 在「车辆状态」中检测已连接车机，或靠近车辆扫描选择\n" +
                 "3. 打开首页服务总开关，并按需完成保活设置")
         ui.section(pageContent, "工作原理",
             "发现已选车机的 BLE 广播后，唤醒领克 App，由官方 App 执行接近解锁和远离上锁。" +
                 "本应用只扫描广播，不主动连接车机，不执行车控。唤醒后暂停扫描 2 分钟，以减少耗电和重复唤醒。")
+        ui.section(pageContent, "车辆锁态检测",
+            "可在「车辆锁态检测」绑定领克官方桌面中型卡片，只读读取车锁状态。" +
+                "检测到车辆已解锁时暂停唤醒领克 App；卡片显示已锁定，或车机蓝牙信号持续 1 分钟消失后恢复自动唤醒。" +
+                "未绑定卡片或无法识别锁态时，保持原唤醒逻辑。需要先在桌面添加领克官方中型卡片，车锁应显示在卡片槽位中。")
         ui.section(pageContent, "如何识别车机",
             "数字钥匙名称为 Lynk&CoVehicle 加数字，例如 Lynk&CoVehicle123。" +
                 "经典蓝牙 LYNK&CO 是车机主机，不是数字钥匙。推荐先在领克 App 连接本车钥匙，再检测已连接车机。")
@@ -383,6 +432,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         ui.dismissDialog()
         stopSelectionScan()
+        detachHostedCard()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -417,6 +467,8 @@ class MainActivity : Activity() {
         stopService(Intent(this, WakeService::class.java))
         WakeState.running = false
         WakeState.scanning = false
+        WakeState.pausedByUnlock = false
+        WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
         WakeState.status = "已停止"
     }
 
@@ -805,7 +857,6 @@ class MainActivity : Activity() {
 
         stopSelectionScan()
         found.clear()
-        deviceList.removeAllViews()
 
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -819,7 +870,6 @@ class MainActivity : Activity() {
                     val name = deviceName(result) ?: return@post
                     if (!VEHICLE_NAME.matches(name)) return@post
                     found[address] = result
-                    renderDevices()
                 }
             }
 
@@ -845,7 +895,6 @@ class MainActivity : Activity() {
         scanCallback = callback
         selectionScanning = true
         scanButton.text = "正在扫描 · 点击停止"
-        renderDevices()
         handler.removeCallbacks(selectionTimeout)
         handler.postDelayed(selectionTimeout, SELECTION_SCAN_MS)
     }
@@ -863,25 +912,35 @@ class MainActivity : Activity() {
             .sortedByDescending { it.second.rssi }
     }
 
-    private fun renderDevices() {
-        deviceList.removeAllViews()
-        val selectedName = Prefs.name(this)
+    private fun showScanResults() {
         val items = groupedDevices()
         if (items.isEmpty()) {
-            ui.section(deviceList, "扫描结果", if (selectionScanning) "正在查找附近车机…" else "暂无结果，点击上方开始扫描")
+            ui.showDialog(
+                title = "扫描结果",
+                message = "未发现 Lynk&CoVehicle 设备，请靠近车机或先在领克 App 连接钥匙。",
+                positive = DialogAction("知道了")
+            )
             return
         }
+        val selectedName = Prefs.name(this)
+        val list = ui.column()
         for ((name, result) in items) {
             val address = try {
                 result.device.address
-            } catch (e: SecurityException) {
+            } catch (_: SecurityException) {
                 continue
             }
             val selected = name.equals(selectedName, ignoreCase = true)
-            ui.add(deviceList, ui.entry(name, "${result.rssi} dBm${if (selected) " · 已选择" else ""}", DashboardIcon.CAR) {
+            ui.add(list, ui.entry(name, "${result.rssi} dBm${if (selected) " · 已选择" else ""}", DashboardIcon.CAR) {
+                ui.dismissDialog()
                 selectDevice(name, address)
             }.view)
         }
+        ui.showDialog(
+            title = "扫描结果",
+            positive = DialogAction("取消"),
+            content = list
+        )
     }
 
     private fun deviceName(result: ScanResult): String? {
@@ -900,7 +959,6 @@ class MainActivity : Activity() {
         stopSelectionScan()
         toast("已选择 $name")
         refreshUi()
-        renderDevices()
     }
 
     @SuppressLint("MissingPermission")
@@ -920,7 +978,6 @@ class MainActivity : Activity() {
         if (::scanButton.isInitialized) {
             scanButton.text = "扫描附近车机（10 秒）"
         }
-        if (currentPage == Page.VEHICLE && ::deviceList.isInitialized) renderDevices()
     }
 
     private fun refreshUi() {
@@ -938,7 +995,7 @@ class MainActivity : Activity() {
                     active -> WakeState.status.ifEmpty { "正在启动" }
                     else -> "未开启"
                 }
-                addressView.text = selectedCarLabel()
+                addressView.text = vehicleStateSummary()
                 signalLogView.text = if (WakeState.lastSeenAt > 0L) {
                     "${formatRelativeTime(System.currentTimeMillis() - WakeState.lastSeenAt)} · ${WakeState.lastRssi} dBm"
                 } else "暂无记录"
@@ -952,7 +1009,7 @@ class MainActivity : Activity() {
                 } else "暂无记录"
             }
             Page.VEHICLE -> {
-                addressView.text = selectedCarLabel()
+                addressView.text = vehicleDetailText()
             }
             Page.SIGNAL_LOGS, Page.WAKE_LOGS -> refreshLogPage()
             Page.KEEP_ALIVE -> Unit
@@ -964,6 +1021,109 @@ class MainActivity : Activity() {
         Prefs.name(this).isNotEmpty() -> Prefs.name(this)
         Prefs.address(this).isNotEmpty() -> "已选择车机"
         else -> "未选择"
+    }
+
+    private fun vehicleDetailText(): String = "${selectedCarLabel()} · ${cardSummaryText()}"
+
+    private fun detachHostedCard() {
+        shownCardView?.let { view -> (view.parent as? ViewGroup)?.removeView(view) }
+        shownCardView = null
+        LynkCardMonitor.detachUi()
+    }
+
+    private fun vehicleStateSummary(): String {
+        if (Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID
+            && (WakeState.running || Prefs.monitoring(this))
+        ) {
+            return cardSummaryText()
+        }
+        return selectedCarLabel()
+    }
+
+    private fun cardSummaryText(): String {
+        if (Prefs.widgetId(this) == AppWidgetManager.INVALID_APPWIDGET_ID) return "未绑定"
+        if (!WakeState.running && !Prefs.monitoring(this)) return "已绑定"
+        return when {
+            WakeState.pausedByUnlock || WakeState.lockState == LynkCardMonitor.LockState.UNLOCKED -> "已解锁"
+            WakeState.lockState == LynkCardMonitor.LockState.LOCKED -> "已锁定"
+            else -> "未知"
+        }
+    }
+
+    private fun bindLynkCard() {
+        if (pendingWidgetBindId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            toast("正在等待系统确认")
+            return
+        }
+        val request = try {
+            LynkCardMonitor.requestBind(this, REQUEST_BIND_WIDGET)
+        } catch (_: Exception) {
+            toast("当前系统无法打开小组件授权页")
+            null
+        }
+        if (request == null) {
+            toast("未找到领克官方中型卡片，请先安装并登录领克 App")
+            return
+        }
+        if (request.needsSystemConfirm) {
+            pendingWidgetBindId = request.widgetId
+            toast("请在系统弹窗中允许绑定领克卡片")
+        } else {
+            finishLynkCardBind(request.widgetId)
+        }
+        refreshUi()
+    }
+
+    private fun finishLynkCardBind(widgetId: Int) {
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+        LynkCardMonitor.acceptBound(this, widgetId)
+        WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
+        WakeState.pausedByUnlock = false
+        if (WakeState.running || Prefs.monitoring(this)) {
+            try {
+                startService(Intent(this, WakeService::class.java).setAction(WakeService.ACTION_RELOAD_CARD))
+            } catch (_: Exception) {
+            }
+        }
+        toast("已绑定领克官方卡片")
+        if (currentPage == Page.VEHICLE) showPage(Page.VEHICLE) else refreshUi()
+    }
+
+    private fun confirmRemoveLynkCard() {
+        ui.showDialog(
+            title = "移除卡片绑定",
+            message = "移除后将不再读取领克卡片锁态，自动唤醒恢复为持续唤醒。",
+            positive = DialogAction("移除") { removeLynkCard() },
+            negative = DialogAction("取消")
+        )
+    }
+
+    private fun removeLynkCard() {
+        LynkCardMonitor.remove(this)
+        WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
+        WakeState.pausedByUnlock = false
+        if (WakeState.running || Prefs.monitoring(this)) {
+            try {
+                startService(Intent(this, WakeService::class.java).setAction(WakeService.ACTION_RELOAD_CARD))
+            } catch (_: Exception) {
+            }
+        }
+        toast("已移除卡片绑定")
+        if (currentPage == Page.VEHICLE) showPage(Page.VEHICLE) else refreshUi()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_BIND_WIDGET) return
+        val id = pendingWidgetBindId
+        pendingWidgetBindId = AppWidgetManager.INVALID_APPWIDGET_ID
+        if (LynkCardMonitor.completeBind(this, id, resultCode)) {
+            finishLynkCardBind(id)
+        } else {
+            toast("未绑定领克卡片")
+        }
+        refreshUi()
     }
 
     private fun refreshLogPage() {
@@ -1174,6 +1334,7 @@ class MainActivity : Activity() {
         const val ACTION_START_MONITORING = "io.github.zcteo.lynkwake.action.START_MONITORING"
         const val EXTRA_START_REQUEST_ID = "io.github.zcteo.lynkwake.extra.START_REQUEST_ID"
         private const val REQ_PERMISSIONS = 100
+        private const val REQUEST_BIND_WIDGET = 4101
         private const val SELECTION_SCAN_MS = 10_000L
         private val VEHICLE_NAME = Regex("^Lynk&CoVehicle[0-9]+$", RegexOption.IGNORE_CASE)
     }
