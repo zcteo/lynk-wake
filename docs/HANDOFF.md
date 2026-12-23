@@ -101,6 +101,14 @@ LynkKey 车机广播 → 本 App 后台服务扫描 → startForegroundService(�
 - 开启检测时的保活提醒同步说明两项设置独立。按用户要求删除独立验证文档，必要的结论保留在本文件。
 - 按用户要求将 `baseVersionName` 从 `0.2.0` 升至 `0.2.1`，由现有计算规则自动得到 versionCode `201`。
 
+### 2.7 唤醒失败原因记录、重试与待定方案（2026-12-23）
+
+- 真机 release `0.2.1` 在 2026-12-23 20:32:54 出现一次自动唤醒失败：扫描记录为 `-60 dBm`，约 1 秒后记为失败；`dumpsys usagestats` 显示 20:32:53 刚亮屏并解除锁屏，同时 `WakeService` 撤销了息屏前台服务；领克 App 上一次服务活动在 17:05，当时需要冷启动。20:32:59 打开本应用，20:33:08 手动唤醒成功；20:34:56–20:51:18 的自动唤醒全部成功。20:32 没有领克 `FOREGROUND_SERVICE_START` 事件；logcat 已滚动，暂不能确定是 Android 15+ 后台 FGS 限制还是 ColorOS 启动管理拦截。
+- `WakeLauncher.wake` 每次只执行一次独立唤醒，并把本次结果单独写入一条唤醒记录（`WakeLog.detail`，SharedPreferences `wake_logs` 第 5 列）：成功只记录成功，不写额外详情；失败记录原因（`startForegroundService` / `startService` 异常类型与 message、`bindService` 返回 `false` 或异常、`onBindingDied` / `onServiceDisconnected`、5 秒探测超时）以及当时的上下文（屏幕/锁屏状态、`WakeService` 前台或普通后台服务、悬浮窗类型、普通悬浮窗权限）。`WakeService` 在自动唤醒失败后等待 1 秒再发起下一次独立 `wake`，最多 5 次（首次 + 5 次重试，共 6 次尝试）；不合并多次原因、不标第几次，也不对结果做链式特殊处理；成功仍按原逻辑暂停扫描 2 分钟。
+- 待定方案（方案 3，暂不实施）：把 1×1 保活悬浮窗改为在已授权「显示在其他应用上层」时优先使用 `TYPE_APPLICATION_OVERLAY`，而不是 `TYPE_ACCESSIBILITY_OVERLAY`，以利用 Android 15+ 对 `SYSTEM_ALERT_WINDOW` 且实际显示 `TYPE_APPLICATION_OVERLAY` 的后台 FGS 启动豁免（无障碍 overlay 不计入 `hasOverlayUi`）。代价是可能触发系统“正在其他应用的上层显示内容”提示；需等后续拿到确切的失败信息、确认是后台 FGS 启动限制后再真机验证决定是否实施。
+- 2026-12-23 真机 debug 验证：`:app:assembleDebug`、`:app:lintDebug` 通过；手动唤醒成功，唤醒记录只显示“唤醒成功”，无额外详情；临时把目标包名改为不存在的 `com.lynkco.customer.nonexistent` 并在 `WakeService.onStartCommand` 主动触发一次自动唤醒，观察到 6 条独立 `自动：失败` 记录（初始 + 5 次重试，间隔约 1 秒），每条详情均为 `bindService 返回 false；WakeService：普通后台服务；尝试时屏幕：亮屏/未锁屏；尝试时悬浮窗：无（普通悬浮窗权限：未授权）`；测试后已恢复代码和 debug 数据。
+- 按用户要求将 `baseVersionName` 从 `0.2.1` 升至 `0.2.2`，由现有计算规则自动得到 versionCode `202`；未在真实车机/锁屏冷启动场景复现失败，真实失败原因与方案 3 是否实施仍需实车验证。
+
 ## 3. 关键背景结论（已用真机 adb 验证）
 
 详细证据见 [BACKGROUND.md](BACKGROUND.md)。
@@ -216,14 +224,14 @@ DigitalKeyBgService isForeground=true types=0x10
 | --- | --- |
 | `MainActivity.kt` | 五行首页、各二级页面、授权与车机选择、服务开关、保活设置与最近任务隐藏 |
 | `DashboardUi.kt` | 共用卡片、图标、开关与颜色，不依赖 AndroidX |
-| `WakeService.kt` | 普通 Service（`START_STICKY`，无常驻通知）：BLE 扫描 → 唤醒领克 App；运行期间挂载 1×1 悬浮窗；息屏时临时提升为 `connectedDevice` 前台服务，亮屏撤销（见 §2.5） |
-| `WakeLauncher.kt` | 共用唤醒链路：`startForegroundService` 启动领克 `MiuiService` |
+| `WakeService.kt` | 普通 Service（`START_STICKY`，无常驻通知）：BLE 扫描 → 唤醒领克 App；自动唤醒失败后 1 秒间隔独立重试最多 5 次；运行期间挂载 1×1 悬浮窗；息屏时临时提升为 `connectedDevice` 前台服务，亮屏撤销（见 §2.5） |
+| `WakeLauncher.kt` | 共用唤醒链路：`wake` 单次独立唤醒并单独记录成功/失败原因，不做重试或结果合并 |
 | `KeepAliveOverlay.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，普通 `SYSTEM_ALERT_WINDOW` 备用） |
 | `KeepAliveA11yService.kt` | 可选无障碍服务：仅挂载 `TYPE_ACCESSIBILITY_OVERLAY`，不读取屏幕内容 |
 | `BootReceiver.kt` | 开机广播恢复（仅 `monitoring == true`） |
 | `WakeTileService.kt` | 快捷设置磁贴开关 |
 | `Prefs.kt` | 车机、后台检测、最近任务隐藏、自启动/锁定手动确认、磁贴添加状态与持久化记录 |
-| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果；SharedPreferences 持久化最近 100 条信号/唤醒日志（点击界面可查看） |
+| `WakeState.kt` | 运行状态、最近信号、最近唤醒结果；SharedPreferences 持久化最近 100 条信号/唤醒日志（含唤醒失败详情，点击界面可查看） |
 
 ### 选择车机
 
@@ -246,7 +254,7 @@ DigitalKeyBgService isForeground=true types=0x10
 - `ScanFilter` 同时加入：
   - 名称过滤：`setDeviceName(car_name)`（用于地址轮换）
   - 地址过滤：`setDeviceAddress(car_address)`（兼容旧地址）
-- 唤醒结果确认：`WakeLauncher` 在 `startForegroundService` 后对 `MiuiService` 做一次 5 秒 `bindService` 探测；`onServiceConnected`/`onNullBinding` 视为“成功”，超时或异常视为“失败”；界面和 toast 只显示最终“唤醒成功 / 唤醒失败”，不显示中间“确认中”提示
+- 唤醒结果确认：`WakeLauncher` 在 `startForegroundService` 后对 `MiuiService` 做一次 5 秒 `bindService` 探测；`onServiceConnected`/`onNullBinding` 视为“成功”，超时或异常视为“失败”；自动唤醒失败后由 `WakeService` 等待 1 秒再发起新的独立 `wake` 调用，最多 5 次（含首次共 6 次尝试），每次调用无论成功/失败都单独写入一条唤醒记录，失败时附带原因和上下文；界面和 toast 只显示最终“唤醒成功 / 唤醒失败”，不显示中间“确认中”提示
 - 匹配到车机广播后：
   - 更新 `lastSeenAt` / `lastRssi`
   - 调用：
@@ -257,7 +265,7 @@ Intent("com.geely.geometry.miuiservice.action")
 startForegroundService(intent)
 ```
 
-  - 失败时回退一次 `startService(intent)`，结果写入 UI
+  - `startForegroundService` 抛异常时回退一次 `startService(intent)`；异常原因会随该次失败写入唤醒记录
   - 暂停扫描 2 分钟（`WAKE_COOLDOWN_MS = 120_000L`），降低耗电和重复唤醒
   - 2 分钟后自动恢复扫描
 - 扫描回调发现新地址时会把保存的 `car_address` 更新为新地址（兼容 RPA）
@@ -449,7 +457,7 @@ ADB=/mnt/d/App/AndroidSdk/platform-tools/adb.exe
 
 ### 7.2 扫描到了但没有唤醒领克
 
-看日志：
+先在 App「唤醒记录」查看每次独立唤醒的失败原因（重试会按 1 秒间隔各记一条）；需要系统日志时再看：
 
 ```bash
 "$ADB" logcat -d -v time | grep -iE 'ForegroundServiceStartNotAllowed|SecurityException|Background start|lynkwake|MiuiService' | tail -100

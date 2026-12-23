@@ -53,7 +53,7 @@
 - 提交前先 `git status --short` 和 `git diff --stat`，确认改动都属于本次任务；
 - 工作区有与本任务无关的改动时，不要混入本次 commit；
 - 不要提交 `build/`、`.gradle/`、`local.properties`、APK 等被忽略文件；
-- commit message 用**一句简短的中文**，例如：`新增唤醒结果确认`；
+- commit message 用**一句简短的中文**说明改动内容，例如：`新增唤醒结果确认`；不要写“更新版本号 / 升级版本”这类废话，版本变化无需体现在提交信息中；
 - 默认提交作者与上一次提交的作者保持一致；提交前读取 `git log -1 --format="%an <%ae>"`，并用 `git config --local user.name` / `git config --local user.email` 设置仓库本地默认身份，不修改全局配置；用户明确指定其他作者时，以用户指令为准。
 - 文档和代码一起改时，一起提交；
 - 若报 `Author identity unknown`（本机未配置 git 身份），用 `git config --local user.name` / `user.email` 配置仓库本地身份（与历史提交作者一致）后再提交，并在回复中说明；

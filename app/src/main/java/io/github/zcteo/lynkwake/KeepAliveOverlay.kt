@@ -21,6 +21,13 @@ object KeepAliveOverlay {
 
     fun isAttached(): Boolean = view != null
 
+    @Synchronized
+    fun describe(): String = when (windowType) {
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY -> "无障碍悬浮窗"
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY -> "应用悬浮窗"
+        else -> "无"
+    }
+
     fun canDraw(context: Context): Boolean = Settings.canDrawOverlays(context)
 
     @Synchronized

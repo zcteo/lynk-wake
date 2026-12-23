@@ -244,16 +244,28 @@ class WakeService : Service() {
         }
 
         lastWakeElapsed = now
-        wakeOfficialApp()
         pauseUntil = now + WAKE_COOLDOWN_MS
         stopScan()
-        WakeState.status = "已唤醒领克 App，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
+        WakeState.status = "正在唤醒领克 App"
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
+        wakeOfficialApp(0)
     }
 
-    private fun wakeOfficialApp() {
-        WakeLauncher.wake(this, "自动")
+    private fun wakeOfficialApp(retryCount: Int) {
+        if (!WakeState.running) return
+        val diagnostics = "WakeService：${if (inForeground) "前台服务" else "普通后台服务"}"
+        WakeLauncher.wake(this, "自动", diagnostics) { success, _ ->
+            if (!WakeState.running) return@wake
+            if (success) {
+                WakeState.status = "已唤醒领克 App，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
+            } else if (retryCount < WAKE_MAX_RETRIES) {
+                WakeState.status = "唤醒失败，${WAKE_RETRY_DELAY_MS / 1000} 秒后重试"
+                handler.postDelayed({ wakeOfficialApp(retryCount + 1) }, WAKE_RETRY_DELAY_MS)
+            } else {
+                WakeState.status = "唤醒失败，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
+            }
+        }
     }
 
     /**
@@ -373,6 +385,8 @@ class WakeService : Service() {
         const val ACTION_STOP = "io.github.zcteo.lynkwake.STOP"
         private const val TAG = "LynkWake"
         private const val WAKE_COOLDOWN_MS = 120_000L
+        private const val WAKE_RETRY_DELAY_MS = 1_000L
+        private const val WAKE_MAX_RETRIES = 5
         private const val FOREGROUND_NOTIFICATION_ID = 1001
         private const val FOREGROUND_CHANNEL_ID = "lynk_wake_screen_off"
     }

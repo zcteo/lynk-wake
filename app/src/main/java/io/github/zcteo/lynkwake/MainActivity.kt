@@ -985,10 +985,12 @@ class MainActivity : Activity() {
             WakeState.wakeLogs().asReversed().forEach { log ->
                 val result = if (log.success) "成功" else "失败"
                 val summary = "${format.format(Date(log.time))} · ${log.source}唤醒"
-                val detail = log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }
+                val detail = log.detail.ifBlank {
+                    log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }.orEmpty()
+                }
                 logList.addView(ui.wakeLogItem(
                     "唤醒$result",
-                    if (detail == null) summary else "$summary\n$detail",
+                    if (detail.isBlank()) summary else "$summary\n$detail",
                     log.success
                 ))
             }

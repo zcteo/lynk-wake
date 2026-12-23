@@ -5,7 +5,13 @@ import java.util.ArrayDeque
 
 object WakeState {
     data class SignalLog(val time: Long, val rssi: Int)
-    data class WakeLog(val time: Long, val source: String, val success: Boolean, val result: String)
+    data class WakeLog(
+        val time: Long,
+        val source: String,
+        val success: Boolean,
+        val result: String,
+        val detail: String = ""
+    )
 
     private const val MAX_LOGS = 100
     private val signalLogList = ArrayDeque<SignalLog>()
@@ -40,15 +46,15 @@ object WakeState {
             wakeLogList.clear()
             for (line in Prefs.wakeLogsRaw(appContext).lineSequence()) {
                 if (line.isBlank()) continue
-                val parts = line.split('|', limit = 4)
-                if (parts.size != 4) continue
+                val parts = line.split('|', limit = 5)
+                if (parts.size < 4) continue
                 val time = parts[0].toLongOrNull() ?: continue
                 val success = when (parts[2]) {
                     "1" -> true
                     "0" -> false
                     else -> continue
                 }
-                wakeLogList.addLast(WakeLog(time, parts[1], success, parts[3]))
+                wakeLogList.addLast(WakeLog(time, parts[1], success, parts[3], parts.getOrNull(4).orEmpty()))
             }
             while (wakeLogList.size > MAX_LOGS) wakeLogList.removeFirst()
 
@@ -83,18 +89,30 @@ object WakeState {
 
     fun signalLogs(): List<SignalLog> = synchronized(this) { signalLogList.toList() }
 
-    fun addWakeLog(context: Context, time: Long, source: String, success: Boolean, result: String) {
+    fun addWakeLog(
+        context: Context,
+        time: Long,
+        source: String,
+        success: Boolean,
+        result: String,
+        detail: String = ""
+    ) {
         load(context)
         val appContext = context.applicationContext
         synchronized(this) {
             if (wakeLogList.size >= MAX_LOGS) wakeLogList.removeFirst()
-            wakeLogList.addLast(WakeLog(time, source, success, result))
+            wakeLogList.addLast(WakeLog(time, source, success, result, detail))
             Prefs.setWakeLogsRaw(
                 appContext,
-                wakeLogList.joinToString("\n") { "${it.time}|${it.source}|${if (it.success) 1 else 0}|${it.result}" }
+                wakeLogList.joinToString("\n") {
+                    "${it.time}|${sanitize(it.source)}|${if (it.success) 1 else 0}|${sanitize(it.result)}|${sanitize(it.detail)}"
+                }
             )
         }
     }
 
     fun wakeLogs(): List<WakeLog> = synchronized(this) { wakeLogList.toList() }
+
+    private fun sanitize(value: String): String =
+        value.replace('\n', ' ').replace('\r', ' ').replace('|', '｜').trim()
 }
