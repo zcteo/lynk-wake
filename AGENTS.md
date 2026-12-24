@@ -132,11 +132,11 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 ### 6.5 车辆状态（卡片锁态 + 主机蓝牙）
 
 - **卡片锁态**：`LynkCardMonitor` 用 `AppWidgetHost`（`HOST_ID = 0x4c57`）只读托管领克中型卡片 `com.lynkco.vehicle.widget.ListWidgetProvider`；`createView` 后 `startListening`；仅「车辆状态」页只读展示同一 `AppWidgetHostView`（155dp，拦截触摸），不点/不改卡片。解析 `fr_unlock` / `fr_window` / `fr_kjck` / `fr_ccqk` 槽位：优先官方锁图标（`ic_ck_js_off*`/`ic_ck_js_on*`、`icon_usp_car_control_lock_close/open`）96×96 像素比对，其次 contentDescription；冲突/无法识别为 `UNKNOWN`。绑定失败走 `ACTION_APPWIDGET_BIND`（Manifest `BIND_APPWIDGET`）；绑定/解绑用 `WakeService.ACTION_RELOAD_CARD`。
-- **主机蓝牙**：用户在「车辆状态 → 车机主机蓝牙」从已配对设备手动选择（只列经典/双模，排除 `DEVICE_TYPE_LE` 与 `Lynk&CoVehicle*`，不显示 MAC）。`Prefs.host_address/host_name` 保存；变化后发 `WakeService.ACTION_RELOAD_HOST`。`WakeService` 监听 `BluetoothDevice.ACTION_ACL_CONNECTED/DISCONNECTED`（地址匹配且非 LE），启动/重载用 `BluetoothAdapter.getProfileProxy(HEADSET/A2DP)` 查询已连接设备。
+- **主机蓝牙**：用户在「车辆状态 → 车机蓝牙」从已配对设备手动选择（只列经典/双模，排除 `DEVICE_TYPE_LE` 与 `Lynk&CoVehicle*`，不显示 MAC）。`Prefs.host_address/host_name` 保存；变化后发 `WakeService.ACTION_RELOAD_HOST`。`WakeService` 监听 `BluetoothDevice.ACTION_ACL_CONNECTED/DISCONNECTED`（地址匹配且非 LE），启动/重载用 `BluetoothAdapter.getProfileProxy(HEADSET/A2DP)` 查询已连接设备。
   - 注意：Android 14+ 蓝牙广播来自独立 `com.android.bluetooth` 进程，接收器必须 `Context.RECEIVER_EXPORTED`；Android 17 上 `BluetoothManager.getConnectedDevices(HEADSET/A2DP)` 抛 `IllegalArgumentException: Profile not supported`，需用 profile proxy。
 - **暂停规则**：主机蓝牙已连接优先于卡片（即使卡片 `LOCKED` 也暂停，且不因 BLE 信号 60 秒消失恢复）；否则卡片 `UNLOCKED` 暂停，卡片 `LOCKED` 恢复；解锁暂停期间车机 BLE 信号持续 `UNLOCK_SIGNAL_LOST_MS = 60_000L` 消失后恢复；主机断开后回到卡片判定（卡片仍解锁则继续暂停并重新开始 60 秒计时）。暂停期间仍保持低功耗 BLE 扫描。
 - **界面**：首页依次为服务状态、数字钥匙、车辆状态、扫描记录/唤醒记录、保活设置、使用说明。服务状态三态：`未开启 / 运行中 / 暂停中`；数字钥匙副标题：已选名称或 `未选择`；车辆状态与车辆状态页「当前状态」五态：`蓝牙已连接，已解锁`（主机已连接且卡片解锁）/`蓝牙已连接`（主机已连接）/`已解锁`（仅卡片解锁）/`已锁定`（卡片锁定且主机未连接）/`未知`（其余，含未选主机且未加卡片）。
-- 「数字钥匙」页：当前数字钥匙、检测已连接数字钥匙、扫描附近数字钥匙；「车辆状态」页：当前状态、车机主机蓝牙、绑定/移除卡片、卡片预览、极短「说明」卡片。完整说明在「使用说明」（如何识别数字钥匙位于工作原理之前；车辆状态章节对齐界面文案）。数字钥匙文案用「数字钥匙」，「车机主机」仅指经典蓝牙主机。
+- 「数字钥匙」页：当前数字钥匙、检测已连接数字钥匙、扫描附近数字钥匙；「车辆状态」页：当前状态、车机蓝牙、绑定/移除卡片、卡片预览、极短「说明」卡片。完整说明在「使用说明」（如何识别数字钥匙位于工作原理之前；车辆状态章节对齐界面文案）。数字钥匙文案用「数字钥匙」，「车机主机」仅指经典蓝牙主机。
 
 ## 7. 代码结构
 

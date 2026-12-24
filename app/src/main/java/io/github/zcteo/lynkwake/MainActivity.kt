@@ -30,6 +30,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -38,6 +42,8 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -314,16 +320,16 @@ class MainActivity : Activity() {
         vehicleDetailView = current.subtitle
         ui.add(pageContent, current.view)
 
-        val host = ui.entry("车机主机蓝牙", "", DashboardIcon.BLUETOOTH) { chooseHostBluetooth() }
+        val host = ui.entry("车机蓝牙", "", DashboardIcon.BLUETOOTH) { chooseHostBluetooth() }
         hostDeviceView = host.subtitle
         ui.add(pageContent, host.view)
 
         if (Prefs.widgetId(this) == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            ui.add(pageContent, ui.entry("绑定领克官方卡片", "从官方桌面中型卡片读取车锁状态", DashboardIcon.CAR) {
+            ui.add(pageContent, ui.entry("绑定卡片", "从官方桌面卡片读取车锁状态", DashboardIcon.CAR) {
                 bindLynkCard()
             }.view)
         } else {
-            ui.add(pageContent, ui.entry("移除卡片绑定", "不再读取卡片锁态", DashboardIcon.CAR) {
+            ui.add(pageContent, ui.entry("移除卡片", "不再读取卡片锁态", DashboardIcon.CAR) {
                 confirmRemoveLynkCard()
             }.view)
         }
@@ -341,11 +347,6 @@ class MainActivity : Activity() {
             shownCardView = cardView
         } else {
             shownCardView = null
-            if (Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                ui.section(pageContent, "官方卡片预览", "正在读取领克官方卡片…")
-            } else {
-                ui.section(pageContent, "官方卡片预览", "未绑定卡片。请先在桌面添加领克官方中型卡片，再点击上方绑定。")
-            }
         }
 
         ui.section(pageContent, "说明", "用于判断车锁状态：已解锁或主机蓝牙已连接时暂停唤醒。")
@@ -410,14 +411,14 @@ class MainActivity : Activity() {
         ui.section(pageContent, "如何识别数字钥匙",
             "数字钥匙蓝牙名称为 Lynk&CoVehicle 加数字，例如 Lynk&CoVehicle123；" +
                 "经典蓝牙 LYNK&CO 是车机主机，不是数字钥匙。" +
-                "数字钥匙请在「数字钥匙」中检测或扫描选择；车机主机请在「车辆状态 → 车机主机蓝牙」中选择。" +
+                "数字钥匙请在「数字钥匙」中检测或扫描选择；车机主机请在「车辆状态 → 车机蓝牙」中选择。" +
                 "推荐先在领克 App 连接本车钥匙，再点击「检测已连接数字钥匙」。")
         ui.section(pageContent, "工作原理",
             "发现已选数字钥匙的 BLE 广播后，唤醒领克 App，由官方 App 执行接近解锁和远离上锁。" +
                 "本应用只扫描广播，不主动连接数字钥匙，不执行车控。唤醒后暂停扫描 2 分钟，以减少耗电和重复唤醒。")
         ui.section(pageContent, "车辆状态",
-            "点击「绑定领克官方卡片」后，只读读取领克官方桌面中型卡片的车锁状态；已绑定时显示「移除卡片绑定」，移除后不再读取卡片锁态（主机蓝牙未连接时恢复持续唤醒）。不点击、不修改领克卡片。\n\n" +
-                "也可点击「车机主机蓝牙」，从已配对蓝牙里手动选择车机主机（如 LYNK&CO，不是数字钥匙 Lynk&CoVehicle）。手机连接到主机蓝牙时优先视为车辆已解锁并暂停唤醒，即使卡片仍显示已锁定；主机断开后恢复按卡片锁态判断。\n\n" +
+            "点击「绑定卡片」后，只读读取领克官方桌面中型卡片的车锁状态；已绑定时显示「移除卡片」，移除后不再读取卡片锁态（主机蓝牙未连接时恢复持续唤醒）。不点击、不修改领克卡片。\n\n" +
+                "也可点击「车机蓝牙」，从已配对蓝牙里手动选择车机主机（如 LYNK&CO，不是数字钥匙 Lynk&CoVehicle）。手机连接到主机蓝牙时优先视为车辆已解锁并暂停唤醒，即使卡片仍显示已锁定；主机断开后恢复按卡片锁态判断。\n\n" +
                 "「当前状态」与首页「车辆状态」显示：蓝牙已连接，已解锁（主机蓝牙已连接且卡片显示已解锁）/ 蓝牙已连接（主机蓝牙已连接，卡片未显示已解锁）/ 已解锁（卡片显示已解锁）/ 已锁定（卡片显示已锁定且主机蓝牙未连接）/ 未知（其余情况，如未选择主机蓝牙且未添加卡片）。\n\n" +
                 "卡片显示已解锁时暂停唤醒领克 App，直到卡片显示已锁定，或数字钥匙蓝牙信号持续 1 分钟消失后恢复自动唤醒；未绑定卡片且未连接主机蓝牙、或读不到锁态时，保持原有唤醒逻辑。")
         ui.section(pageContent, "OPPO / ColorOS 关联启动",
@@ -1170,14 +1171,14 @@ class MainActivity : Activity() {
         }
         if (devices.isEmpty()) {
             ui.showDialog(
-                title = "车机主机蓝牙",
+                title = "车机蓝牙",
                 message = "未找到已配对的经典蓝牙设备。\n\n请先在系统蓝牙设置中与车机主机（如 LYNK&CO）完成配对，再回来选择。数字钥匙蓝牙不会显示在这里。",
                 positive = DialogAction("知道了")
             )
             return
         }
         val selectedAddress = Prefs.hostAddress(this)
-        val list = ui.column()
+        val list = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         for (device in devices) {
             val address = try {
                 device.address
@@ -1199,13 +1200,32 @@ class MainActivity : Activity() {
                 "已配对蓝牙"
             }
             val selected = address.equals(selectedAddress, ignoreCase = true)
-            ui.add(list, ui.entry(name, if (selected) "已选择 · $typeLabel" else typeLabel, DashboardIcon.BLUETOOTH) {
-                ui.dismissDialog()
-                selectHostDevice(name, address)
-            }.view)
+            list.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = SpannableString("$name\n$typeLabel").apply {
+                    setSpan(ForegroundColorSpan(DashboardUi.MUTED), name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(RelativeSizeSpan(13f / 16f), name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                textSize = 16f
+                setTextColor(DashboardUi.TEXT)
+                setLineSpacing(ui.dp(3).toFloat(), 1f)
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = ui.dp(64)
+                setPadding(ui.dp(8), ui.dp(10), ui.dp(12), ui.dp(10))
+                compoundDrawablePadding = ui.dp(12)
+                buttonTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(DashboardUi.PRIMARY, DashboardUi.MUTED)
+                )
+                isChecked = selected
+                ui.clickable(this, radius = 12, color = DashboardUi.DIALOG) {
+                    ui.dismissDialog()
+                    selectHostDevice(name, address)
+                }
+            }, RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         ui.showDialog(
-            title = "车机主机蓝牙",
+            title = "车机蓝牙",
             content = list,
             positive = DialogAction("取消"),
             negative = if (selectedAddress.isNotEmpty()) DialogAction("取消选择") {
@@ -1280,7 +1300,7 @@ class MainActivity : Activity() {
 
     private fun confirmRemoveLynkCard() {
         ui.showDialog(
-            title = "移除卡片绑定",
+            title = "移除卡片",
             message = "移除后将不再读取领克卡片锁态；若主机蓝牙未连接，自动唤醒恢复为持续唤醒。",
             positive = DialogAction("移除") { removeLynkCard() },
             negative = DialogAction("取消")

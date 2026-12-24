@@ -130,7 +130,9 @@ object LynkCardMonitor {
     fun acceptBound(context: Context, widgetId: Int) {
         if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         val old = Prefs.widgetId(context)
-        if (old != AppWidgetManager.INVALID_APPWIDGET_ID && old != widgetId) {
+        // 系统授权回调和界面完成绑定可能先后确认同一个 ID，不重复销毁已创建的视图。
+        if (old == widgetId) return
+        if (old != AppWidgetManager.INVALID_APPWIDGET_ID) {
             deleteWidget(context, old)
         }
         Prefs.setWidgetId(context, widgetId)

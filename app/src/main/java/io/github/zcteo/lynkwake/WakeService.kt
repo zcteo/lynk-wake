@@ -486,7 +486,7 @@ class WakeService : Service() {
         unlockPauseStartedWall = if (hostConnected) System.currentTimeMillis() else 0L
         WakeState.pausedByUnlock = hostConnected
         if (hostConnected) WakeState.status = "车辆已解锁，暂停唤醒"
-        LynkCardMonitor.releaseHost()
+        // 绑定/移除已释放旧 Host；订阅时复用界面刚挂载的新视图，避免界面留在旧卡片上。
         cardSubscribed = true
         LynkCardMonitor.subscribe(this, cardListener)
     }
