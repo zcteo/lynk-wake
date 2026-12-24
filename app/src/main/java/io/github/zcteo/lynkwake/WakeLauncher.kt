@@ -33,13 +33,13 @@ object WakeLauncher {
         try {
             appContext.startForegroundService(intent)
         } catch (e: Exception) {
-            startError = exceptionText("startForegroundService", e)
+            startError = exceptionText(appContext, "startForegroundService", e)
             try {
                 appContext.startService(intent)
             } catch (fallback: Exception) {
                 val reason = listOfNotNull(
                     startError,
-                    exceptionText("startService", fallback)
+                    exceptionText(appContext, "startService", fallback)
                 ).joinToString("；")
                 finishResult(
                     appContext,
@@ -61,9 +61,10 @@ object WakeLauncher {
         detail: String,
         onResult: ((Boolean, String) -> Unit)?
     ) {
-        val message = if (success) "唤醒成功" else "唤醒失败"
+        val message = context.getString(if (success) R.string.wake_success else R.string.wake_failure)
         val now = System.currentTimeMillis()
-        val result = "$source：${if (success) "成功" else "失败"}"
+        val result = context.getString(R.string.wake_result, source,
+            context.getString(if (success) R.string.result_success else R.string.result_failure))
         WakeState.lastWakeAt = now
         WakeState.lastWakeSuccess = success
         WakeState.addWakeLog(context, now, source, success, result, detail)
@@ -100,7 +101,7 @@ object WakeLauncher {
             } else {
                 val reason = listOfNotNull(startError, probeError)
                     .joinToString("；")
-                    .ifBlank { "未知原因" }
+                    .ifBlank { context.getString(R.string.wake_unknown_error) }
                 finishResult(
                     context,
                     source,
@@ -121,48 +122,48 @@ object WakeLauncher {
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                finish(false, "绑定中断（onBindingDied）")
+                finish(false, context.getString(R.string.wake_binding_died))
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                finish(false, "服务断开（onServiceDisconnected）")
+                finish(false, context.getString(R.string.wake_service_disconnected))
             }
         }
 
         val bound = try {
             context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         } catch (e: Exception) {
-            finish(false, exceptionText("bindService", e))
+            finish(false, exceptionText(context, "bindService", e))
             return
         }
         if (!bound) {
-            finish(false, "bindService 返回 false")
+            finish(false, context.getString(R.string.wake_bind_rejected))
             return
         }
-        handler.postDelayed({ finish(false, "5 秒内未连接到领克服务") }, CONFIRM_TIMEOUT_MS)
+        handler.postDelayed({ finish(false, context.getString(R.string.wake_probe_timeout)) }, CONFIRM_TIMEOUT_MS)
     }
 
     private fun environmentText(context: Context, diagnostics: String): String {
         val power = context.getSystemService(PowerManager::class.java)
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        val screen = if (power?.isInteractive == true) "亮屏" else "息屏"
+        val screen = if (power?.isInteractive == true) context.getString(R.string.screen_on) else context.getString(R.string.screen_off)
         val keyguardState = when (keyguard?.isKeyguardLocked) {
-            true -> "已锁屏"
-            false -> "未锁屏"
-            null -> "锁屏未知"
+            true -> context.getString(R.string.screen_locked)
+            false -> context.getString(R.string.screen_unlocked)
+            null -> context.getString(R.string.screen_lock_unknown)
         }
-        val overlayPermission = if (Settings.canDrawOverlays(context)) "已授权" else "未授权"
+        val overlayPermission = if (Settings.canDrawOverlays(context)) context.getString(R.string.permission_granted) else context.getString(R.string.permission_denied)
         return listOf(
             diagnostics,
-            "尝试时屏幕：$screen/$keyguardState",
-            "尝试时悬浮窗：${KeepAliveOverlay.describe()}（普通悬浮窗权限：$overlayPermission）"
+            context.getString(R.string.wake_screen_diagnostic, screen, keyguardState),
+            context.getString(R.string.wake_overlay_diagnostic, KeepAliveOverlay.describe(context), overlayPermission)
         ).filter { it.isNotBlank() }.joinToString("；")
     }
 
     private fun appendEnvironment(reason: String, environment: String): String =
         listOf(reason, environment).filter { it.isNotBlank() }.joinToString("；")
 
-    private fun exceptionText(label: String, e: Exception): String {
+    private fun exceptionText(context: Context, label: String, e: Exception): String {
         val raw = e.message
             ?.replace('\n', ' ')
             ?.replace('\r', ' ')
@@ -171,9 +172,9 @@ object WakeLauncher {
         val message = if (raw.length > 140) raw.take(140) + "…" else raw
         val type = e.javaClass.simpleName
         return if (message.isBlank()) {
-            "$label 抛出 $type"
+            context.getString(R.string.wake_exception_type, label, type)
         } else {
-            "$label 抛出 $type: $message"
+            context.getString(R.string.wake_exception_message, label, type, message)
         }
     }
 }

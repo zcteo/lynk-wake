@@ -300,8 +300,9 @@ class WakeService : Service() {
 
     private fun wakeOfficialApp(retryCount: Int) {
         if (!WakeState.running) return
-        val diagnostics = "WakeService：${if (inForeground) "前台服务" else "普通后台服务"}"
-        WakeLauncher.wake(this, "自动", diagnostics) { success, _ ->
+        val diagnostics = getString(R.string.wake_service_diagnostic,
+            getString(if (inForeground) R.string.service_foreground else R.string.service_background))
+        WakeLauncher.wake(this, getString(R.string.wake_source_auto), diagnostics) { success, _ ->
             if (!WakeState.running) return@wake
             if (!success && retryCount < WAKE_MAX_RETRIES) {
                 handler.postDelayed({ wakeOfficialApp(retryCount + 1) }, WAKE_RETRY_DELAY_MS)
@@ -359,10 +360,10 @@ class WakeService : Service() {
         if (manager.getNotificationChannel(FOREGROUND_CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             FOREGROUND_CHANNEL_ID,
-            "息屏扫描",
+            getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_MIN
         ).apply {
-            description = "仅在息屏时临时启用，用于保持车机广播扫描频率"
+            description = getString(R.string.notification_channel_description)
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
@@ -379,8 +380,8 @@ class WakeService : Service() {
         )
         return Notification.Builder(this, FOREGROUND_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("领克唤醒")
-            .setContentText("息屏扫描中")
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.notification_scanning))
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)

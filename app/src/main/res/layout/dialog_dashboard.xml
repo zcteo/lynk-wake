@@ -1,0 +1,41 @@
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/PageColumn"
+    android:paddingStart="24dp"
+    android:paddingTop="24dp"
+    android:paddingEnd="24dp"
+    android:paddingBottom="16dp"
+    android:background="@drawable/bg_dialog">
+    <TextView
+        android:id="@+id/dialog_title"
+        style="@style/DialogTitle"
+        android:accessibilityHeading="true"/>
+    <io.github.zcteo.lynkwake.DialogScrollView
+        android:id="@+id/dialog_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:scrollbars="none">
+        <TextView android:id="@+id/dialog_message" style="@style/DialogBody"/>
+    </io.github.zcteo.lynkwake.DialogScrollView>
+    <LinearLayout
+        android:id="@+id/dialog_buttons"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal">
+        <Button
+            android:id="@+id/dialog_neutral"
+            style="@style/DialogButton"
+            android:visibility="gone"/>
+        <Button
+            android:id="@+id/dialog_negative"
+            style="@style/DialogButton"
+            android:visibility="gone"/>
+        <Button
+            android:id="@+id/dialog_positive"
+            style="@style/DialogButton"
+            android:visibility="gone"/>
+    </LinearLayout>
+</LinearLayout>

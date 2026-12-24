@@ -42,7 +42,6 @@ object LynkCardMonitor {
     const val PACKAGE_LYNKCO = "com.lynkco.customer"
     const val PROVIDER_LYNKCO = "com.lynkco.vehicle.widget.ListWidgetProvider"
     const val HOST_ID = 0x4c57
-    const val HEIGHT_DP = 155
 
     private const val TAG = "LynkCard"
     private val PROVIDER = ComponentName(PACKAGE_LYNKCO, PROVIDER_LYNKCO)
@@ -255,11 +254,13 @@ object LynkCardMonitor {
 
     private fun widgetOptions(context: Context): Bundle {
         val width = context.resources.configuration.screenWidthDp.coerceAtLeast(1) - 40
+        val height = (context.resources.getDimension(R.dimen.card_preview_height) /
+            context.resources.displayMetrics.density + 0.5f).toInt()
         return Bundle().apply {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, width.coerceAtLeast(1))
             putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, width.coerceAtLeast(1))
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, HEIGHT_DP)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, HEIGHT_DP)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, height)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, height)
             putInt(
                 AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
                 AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN

@@ -1,0 +1,36 @@
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/selected_key_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_current_key"
+        app:entryIcon="@drawable/ic_car"
+        app:entryArrow="false"/>
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/detect_key_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_detect_key"
+        app:entryIcon="@drawable/ic_car"
+        app:entryArrow="true"
+        app:entrySummary="@string/detect_key_summary"/>
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/scan_key_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_scan_key"
+        app:entryIcon="@drawable/ic_scan"
+        app:entryArrow="true"
+        app:entrySummary="@string/scan_idle"/>
+    <LinearLayout android:id="@+id/scan_results" style="@style/PageColumn"/>
+    <TextView
+        android:id="@+id/scan_empty"
+        style="@style/EntrySummary"
+        android:paddingStart="8dp"
+        android:paddingTop="0dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp"
+        android:text="@string/nearby_key_not_found"
+        android:visibility="gone"/>
+</LinearLayout>

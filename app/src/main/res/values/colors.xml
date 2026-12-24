@@ -1,0 +1,15 @@
+<resources>
+    <color name="background">#FAF8FF</color>
+    <color name="dialog">#E8E7F1</color>
+    <color name="card">#EEEDF5</color>
+    <color name="icon_background">#B2C1F5</color>
+    <color name="primary">#505F8E</color>
+    <color name="text">#303139</color>
+    <color name="muted">#60616C</color>
+    <color name="ripple">#22515F8E</color>
+    <color name="success">#287448</color>
+    <color name="failure">#BA1A1A</color>
+    <color name="divider">#DAD9E3</color>
+    <color name="switch_track_off">#E2E1EB</color>
+    <color name="switch_thumb_off">#7B7B86</color>
+</resources>

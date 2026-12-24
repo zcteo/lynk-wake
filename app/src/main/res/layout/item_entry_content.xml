@@ -1,0 +1,36 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:parentTag="android.widget.LinearLayout"
+    android:orientation="horizontal">
+    <FrameLayout
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/bg_card"
+        android:backgroundTint="@color/icon_background">
+        <ImageView
+            android:id="@+id/entry_icon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:tint="@color/primary"/>
+    </FrameLayout>
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="8dp"
+        android:orientation="vertical">
+        <TextView android:id="@+id/entry_title" style="@style/EntryTitle"/>
+        <TextView android:id="@+id/entry_summary" style="@style/EntrySummary"/>
+    </LinearLayout>
+    <ImageView
+        android:id="@+id/entry_arrow"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:src="@drawable/ic_next"
+        android:tint="@color/muted"
+        android:importantForAccessibility="no"
+        android:visibility="gone"/>
+</merge>

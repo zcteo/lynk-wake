@@ -1,0 +1,42 @@
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/state_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_current_state"
+        app:entryIcon="@drawable/ic_shield"
+        app:entryArrow="false"/>
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/host_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_host"
+        app:entryIcon="@drawable/ic_bluetooth"
+        app:entryArrow="true"/>
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/bind_card_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_bind_card"
+        app:entryIcon="@drawable/ic_car"
+        app:entryArrow="true"
+        app:entrySummary="@string/bind_card_summary"/>
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/remove_card_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_remove_card"
+        app:entryIcon="@drawable/ic_car"
+        app:entryArrow="true"
+        app:entrySummary="@string/remove_card_summary"/>
+    <FrameLayout
+        android:id="@+id/card_preview"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/card_preview_height"
+        android:layout_marginBottom="8dp"
+        android:visibility="gone"/>
+    <io.github.zcteo.lynkwake.DashboardSection
+        style="@style/EntryCard"
+        app:sectionTitle="@string/title_notes"
+        app:sectionBody="@string/vehicle_notes"/>
+</LinearLayout>

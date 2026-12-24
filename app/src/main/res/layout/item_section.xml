@@ -1,0 +1,7 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:parentTag="android.widget.LinearLayout"
+    android:orientation="vertical">
+    <TextView android:id="@+id/section_title" style="@style/SectionTitle"/>
+    <TextView android:id="@+id/section_body" style="@style/SectionBody"/>
+</merge>

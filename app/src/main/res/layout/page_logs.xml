@@ -1,0 +1,17 @@
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/manual_wake_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_manual_wake"
+        app:entryIcon="@drawable/ic_service"
+        app:entryArrow="false"
+        app:entrySummary="@string/manual_wake_summary"/>
+    <LinearLayout
+        android:id="@+id/log_list"
+        style="@style/PageColumn"
+        android:layout_marginBottom="8dp"/>
+</LinearLayout>

@@ -11,6 +11,7 @@
 
 ## 维护注意
 
+- 页面与共用布局在 `res/layout`，文案在 `strings.xml` / `strings_help.xml`，固定颜色在 `values/colors.xml`，状态色在 `res/color`，样式及共享语义尺寸集中在 `appearance.xml`；自定义控件改动后先构建、同步项目再检查预览。
 - 卡片界面与后台监听复用同一个 Host/View；重复确认同一绑定 ID 必须幂等，避免预览停在旧视图。
 - 保留四字段旧唤醒日志读取及 `WakeLog.result` 回退显示，旧记录可能只有该字段保存失败原因。
 - `monitoring` 只有保存为 `true` 才恢复检测；`tileAdded` 仍需区分未记录与明确未添加。

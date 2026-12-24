@@ -1,0 +1,152 @@
+<resources>
+    <style name="PageColumn">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="EntryCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">@dimen/card_spacing</item>
+    </style>
+    <style name="DashboardText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+    </style>
+    <style name="EntryTitle" parent="DashboardText">
+        <item name="android:textSize">18sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="EntrySummary" parent="DashboardText">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:paddingTop">3dp</item>
+    </style>
+    <style name="RecordTitle" parent="DashboardText">
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="RecordSummary" parent="DashboardText">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:paddingTop">6dp</item>
+    </style>
+    <style name="SectionTitle" parent="DashboardText">
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="SectionBody" parent="DashboardText">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:lineSpacingExtra">5dp</item>
+    </style>
+    <style name="DialogTitle" parent="DashboardText">
+        <item name="android:textSize">24sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="DialogBody" parent="DashboardText">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:lineSpacingExtra">4dp</item>
+    </style>
+    <style name="WakeLogTitle" parent="DashboardText">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="WakeLogSummary" parent="DashboardText">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:paddingTop">4dp</item>
+    </style>
+    <style name="TileLabel" parent="DashboardText">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/muted</item>
+    </style>
+    <style name="DialogButton" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:layout_marginStart">8dp</item>
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minWidth">64dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">0dp</item>
+        <item name="android:paddingBottom">0dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:background">@drawable/bg_dialog_clickable</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:translationZ">0dp</item>
+    </style>
+    <style name="EntryContainer">
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">@dimen/entry_min_height</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">10dp</item>
+        <item name="android:background">@drawable/bg_card_clickable</item>
+    </style>
+    <style name="RecordContainer">
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">12dp</item>
+        <item name="android:background">@drawable/bg_card_clickable</item>
+    </style>
+    <style name="SectionContainer">
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingHorizontal">20dp</item>
+        <item name="android:paddingVertical">18dp</item>
+        <item name="android:background">@drawable/bg_card</item>
+    </style>
+    <style name="HomePageTitle" parent="DashboardText">
+        <item name="android:textSize">28sp</item>
+    </style>
+    <style name="HostChoice" parent="@android:style/Widget.Material.CompoundButton.RadioButton">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">64dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:drawablePadding">12dp</item>
+        <item name="android:buttonTint">@color/host_choice_tint</item>
+        <item name="android:background">@drawable/bg_dialog_clickable</item>
+    </style>
+    <declare-styleable name="DashboardEntry">
+        <attr name="entryTitle" format="string"/>
+        <attr name="entrySummary" format="string"/>
+        <attr name="entryIcon" format="reference"/>
+        <attr name="entryArrow" format="boolean"/>
+        <attr name="entryCompact" format="boolean"/>
+    </declare-styleable>
+    <declare-styleable name="DashboardSection">
+        <attr name="sectionTitle" format="string"/>
+        <attr name="sectionBody" format="string"/>
+    </declare-styleable>
+    <fraction name="dialog_dim">60%</fraction>
+    <dimen name="card_spacing">8dp</dimen>
+    <dimen name="background_corner_radius">20dp</dimen>
+    <dimen name="entry_min_height">76dp</dimen>
+    <dimen name="card_preview_height">155dp</dimen>
+    <dimen name="dialog_horizontal_inset">40dp</dimen>
+    <dimen name="dialog_max_width">560dp</dimen>
+    <dimen name="dialog_reserved_height">240dp</dimen>
+    <dimen name="dialog_min_content_height">64dp</dimen>
+    <dimen name="toolbar_height">64dp</dimen>
+    <dimen name="toolbar_home_height">72dp</dimen>
+    <dimen name="switch_width">56dp</dimen>
+    <dimen name="switch_height">48dp</dimen>
+    <dimen name="switch_track_width">52dp</dimen>
+    <dimen name="switch_track_height">32dp</dimen>
+    <fraction name="host_detail_text_scale">81.25%</fraction>
+</resources>

@@ -58,7 +58,7 @@ fun versionCodeFromBaseVersion(versionName: String): Int {
     return major * 10000 + minor * 100 + patch
 }
 
-val baseVersionName = "0.3.0"
+val baseVersionName = "0.3.1"
 val baseVersionCode = versionCodeFromBaseVersion(baseVersionName)
 val shortCommitId = gitShortCommitId(rootProject.projectDir)
 val buildDate = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMMdd"))

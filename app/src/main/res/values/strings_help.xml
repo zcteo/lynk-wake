@@ -1,0 +1,24 @@
+<resources>
+    <string name="keep_alive_notes">建议先完成「最近任务锁定」，再完成「允许自启动」和「电池优化豁免」。OPPO / ColorOS 还需在系统应用详情的「耗电管理」中选择「完全允许后台行为」（部分版本为「允许后台活动」），仅「电池优化豁免」仍可能暂停锁屏扫描。息屏时临时使用静默前台服务保持扫描频率，亮屏后撤销，不保留亮屏常驻通知。「无障碍保活」为可选项，仅使用透明悬浮窗，不读取屏幕内容；未开启时，「悬浮窗保活」可作为备用，系统可能显示悬浮窗提示。「允许自启动」「最近任务锁定」需手动确认，修改系统设置后请回来更新确认状态。</string>
+    <string name="help_usage_title">如何使用</string>
+    <string name="help_usage_body">1. 在领克 App 中绑定数字钥匙，并开启接近解锁、远离上锁\n2. 在「数字钥匙」中点击「检测已连接数字钥匙」或「扫描附近数字钥匙」选择本车\n3. 打开首页「服务状态」开关，并按需完成「保活设置」</string>
+    <string name="help_identify_title">如何识别数字钥匙</string>
+    <string name="help_identify_body">数字钥匙蓝牙名称为 Lynk&amp;CoVehicle 加数字，例如 Lynk&amp;CoVehicle123；经典蓝牙 LYNK&amp;CO 是车机主机，不是数字钥匙。数字钥匙请在「数字钥匙」中检测或扫描选择；车机主机请在「车辆状态 → 车机蓝牙」中选择。推荐先在领克 App 连接本车钥匙，再点击「检测已连接数字钥匙」。</string>
+    <string name="help_principle_title">工作原理</string>
+    <string name="help_principle_body">发现已选数字钥匙的 BLE 广播后，唤醒领克 App，由官方 App 执行接近解锁和远离上锁。本应用只扫描广播，不主动连接数字钥匙，不执行车控。唤醒后暂停扫描 2 分钟，以减少耗电和重复唤醒。</string>
+    <string name="help_vehicle_body">点击「绑定卡片」后，只读读取领克官方桌面中型卡片的车锁状态；已绑定时显示「移除卡片」，移除后不再读取卡片锁态（主机蓝牙未连接时恢复持续唤醒）。不点击、不修改领克卡片。\n\n也可点击「车机蓝牙」，从已配对蓝牙里手动选择车机主机（如 LYNK&amp;CO，不是数字钥匙 Lynk&amp;CoVehicle）。手机连接到主机蓝牙时优先视为车辆已解锁并暂停唤醒，即使卡片仍显示已锁定；主机断开后恢复按卡片锁态判断。\n\n「当前状态」与首页「车辆状态」显示：蓝牙已连接，已解锁（主机蓝牙已连接且卡片显示已解锁）/ 蓝牙已连接（主机蓝牙已连接，卡片未显示已解锁）/ 已解锁（卡片显示已解锁）/ 已锁定（卡片显示已锁定且主机蓝牙未连接）/ 未知（其余情况，如未选择主机蓝牙且未添加卡片）。\n\n卡片显示已解锁时暂停唤醒领克 App，直到卡片显示已锁定，或数字钥匙蓝牙信号持续 1 分钟消失后恢复自动唤醒；未绑定卡片且未连接主机蓝牙、或读不到锁态时，保持原有唤醒逻辑。</string>
+    <string name="help_associate_title">OPPO / ColorOS 关联启动</string>
+    <string name="help_associate_body">如果唤醒被系统拦截，请在手机系统设置的「关联启动」页面打开「领克」。该设置在手机系统中，设置对象为官方「领克」App。</string>
+    <string name="help_logs_title">记录与手动唤醒</string>
+    <string name="help_logs_body">扫描记录和唤醒记录各保留最近 100 条。进入「唤醒记录」可手动测试唤醒。「唤醒成功」仅表示领克服务已被系统创建，不表示车辆已解锁。</string>
+    <string name="help_background_title">后台运行</string>
+    <string name="help_background_body">在「保活设置」中配置后台权限。后台检测开启后会记录状态，应用再次打开时尝试恢复。可在「保活设置 → 快捷开关唤起」添加通知栏快捷开关，应用被系统回收后，点击可重新开启后台检测，再次点击关闭。打开首页「服务状态」开关时，会提醒尚未完成或确认的保活项目；无障碍保活不计入提醒。开机恢复仍取决于系统自启动和后台限制。</string>
+    <string name="battery_notice_body">当前已忽略 Android 的电池优化，系统的后台运行限制仍需单独检查。\n\nOPPO / ColorOS：在本应用的系统「应用详情 → 耗电管理」中选择「完全允许后台行为」（部分版本为「允许后台活动」）。如果仍为「智能优化后台运行」，锁屏扫描仍可能被暂停。\n\n应用无法自动读取这项厂商设置，请以系统页面为准。</string>
+    <string name="autostart_guide_body">打开本应用的系统应用详情，允许后台运行和自启动。\n\nOPPO / ColorOS：进入「耗电管理」，选择「完全允许后台行为」（部分版本为「允许后台活动」）。这与「忽略电池优化」是两项设置，只开启电池优化豁免仍可能暂停锁屏扫描。若系统另有自启动开关，也请允许。\n\n不同系统的入口可能不同。应用无法自动读取这些设置，请全部完成后回来手动确认；如果之后关闭了设置，请改为「未设置」。</string>
+    <string name="recents_lock_guide_body">1. 打开最近任务界面（多任务键或从底部上滑悬停）\n2. 找到「%1$s」卡片\n3. 长按卡片或点卡片菜单，选择「锁定」\n\n建议先锁定卡片，再开启「在最近任务隐藏」。应用无法自动读取系统锁定状态，请按实际情况确认。</string>
+    <string name="tile_guide_intro">将 %1$s 快捷开关添加到通知栏后，应用被系统回收时，点击可重新开启后台检测；运行时再次点击关闭。</string>
+    <string name="tile_guide_heading">设置方法</string>
+    <string name="tile_guide_step_one">1. 下拉通知栏，进入快捷开关编辑界面</string>
+    <string name="tile_guide_step_two">2. 找到「%1$s」，将其添加到快捷开关面板</string>
+    <string name="tile_guide_step_three">3. 将其放在下拉通知栏即可看到的位置</string>
+</resources>

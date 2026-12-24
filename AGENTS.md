@@ -143,7 +143,8 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 | 文件 | 职责 |
 | --- | --- |
 | `MainActivity.kt` | 权限、首页、数字钥匙页、车辆状态页、记录页、保活设置、使用说明 |
-| `DashboardUi.kt` | 共用卡片、记录卡片、图标、开关、弹窗、颜色 |
+| `DashboardUi.kt` / `DashboardViews.kt` | 动态内容绑定、弹窗交互、共用控件及 XML 属性绑定 |
+| `res/layout/` / `res/values/` / `res/drawable/` | 页面与共用布局、文案及外观配置、图标与背景；一次性尺寸直接写在布局，不为数字建立占位资源 |
 | `WakeService.kt` | BLE 扫描、唤醒与重试、解锁暂停（主机蓝牙优先于卡片）、息屏前台提升、悬浮窗 |
 | `LynkCardMonitor.kt` | 只读托管领克官方中型卡片、绑定/解绑、锁态解析 |
 | `WakeLauncher.kt` | 唤醒链路与 5 秒 `bindService` 结果确认 |
