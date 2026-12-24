@@ -24,6 +24,8 @@
     <string name="bind_card_summary">从官方桌面卡片读取车锁状态</string>
     <string name="title_remove_card">移除卡片</string>
     <string name="remove_card_summary">不再读取卡片锁态</string>
+    <string name="title_departure_lock">离车补锁</string>
+    <string name="departure_lock_summary">离车仍解锁时自动补锁</string>
     <string name="title_notes">说明</string>
     <string name="vehicle_notes">用于判断车锁状态：已解锁或主机蓝牙已连接时暂停唤醒。</string>
     <string name="title_manual_wake">手动唤醒</string>
@@ -124,7 +126,7 @@
     <string name="widget_provider_unavailable">未找到领克官方中型卡片，请先安装并登录领克 App</string>
     <string name="widget_bind_allow_prompt">请在系统弹窗中允许绑定领克卡片</string>
     <string name="widget_bound">已绑定领克官方卡片</string>
-    <string name="widget_remove_confirm_body">移除后将不再读取领克卡片锁态；若主机蓝牙未连接，自动唤醒恢复为持续唤醒。</string>
+    <string name="widget_remove_confirm_body">移除后将不再读取领克卡片锁态，离车补锁开关会关闭并隐藏，补锁也不会执行；若主机蓝牙未连接，自动唤醒恢复为持续唤醒。</string>
     <string name="action_remove">移除</string>
     <string name="widget_removed">已移除卡片绑定</string>
     <string name="widget_not_bound">未绑定领克卡片</string>
@@ -149,6 +151,10 @@
     <string name="list_separator">、</string>
     <string name="latest_wake_summary">%1$s · %2$s</string>
     <string name="wake_source_auto">自动</string>
+    <string name="wake_source_departure_lock">离车补锁</string>
+    <string name="departure_lock_success_detail">数字钥匙信号从有到无，卡片仍显示已解锁，已点击官方卡片锁定按钮</string>
+    <string name="departure_lock_log_title">离车补锁%1$s</string>
+    <string name="departure_lock_log_summary">%1$s · %2$s</string>
     <string name="wake_success">唤醒成功</string>
     <string name="wake_failure">唤醒失败</string>
     <string name="wake_result">%1$s：%2$s</string>

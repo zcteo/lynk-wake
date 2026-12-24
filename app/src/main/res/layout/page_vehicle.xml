@@ -16,6 +16,19 @@
         app:entryIcon="@drawable/ic_bluetooth"
         app:entryArrow="true"/>
     <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/departure_lock_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_departure_lock"
+        app:entryIcon="@drawable/ic_shield"
+        app:entryArrow="false"
+        app:entrySummary="@string/departure_lock_summary">
+        <io.github.zcteo.lynkwake.DashboardSwitch
+            android:id="@+id/departure_lock_switch"
+            android:layout_width="@dimen/switch_width"
+            android:layout_height="@dimen/switch_height"
+            android:contentDescription="@string/title_departure_lock"/>
+    </io.github.zcteo.lynkwake.DashboardEntry>
+    <io.github.zcteo.lynkwake.DashboardEntry
         android:id="@+id/bind_card_entry"
         style="@style/EntryCard"
         app:entryTitle="@string/title_bind_card"

@@ -73,6 +73,8 @@ class MainActivity : Activity() {
     private lateinit var recentsLockView: TextView
     private lateinit var tileView: TextView
     private lateinit var hideRecentsCheck: DashboardSwitch
+    private lateinit var departureLockCheck: DashboardSwitch
+    private var departureLockRow: View? = null
     private lateinit var logList: LinearLayout
     private lateinit var hostDeviceView: TextView
     private lateinit var scanResultsContainer: LinearLayout
@@ -282,9 +284,19 @@ class MainActivity : Activity() {
     }
 
     private fun bindVehiclePage() {
+        val bound = Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID
+        if (!bound && Prefs.departureLock(this)) Prefs.setDepartureLock(this, false)
         vehicleDetailView = entry(R.id.state_entry).subtitle
         hostDeviceView = entry(R.id.host_entry) { showHostPicker() }.subtitle
-        val bound = Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID
+        departureLockCheck = findViewById<DashboardSwitch>(R.id.departure_lock_switch).apply {
+            isChecked = bound && Prefs.departureLock(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setDepartureLock(this@MainActivity, checked)
+            }
+        }
+        departureLockRow = entry(R.id.departure_lock_entry) { departureLockCheck.performClick() }.also {
+            it.visibility = if (bound) View.VISIBLE else View.GONE
+        }
         entry(R.id.bind_card_entry) { bindLynkCard() }.visibility = if (bound) View.GONE else View.VISIBLE
         entry(R.id.remove_card_entry) { confirmRemoveLynkCard() }.visibility = if (bound) View.VISIBLE else View.GONE
         val cardView = LynkCardMonitor.hostView(this)
@@ -910,6 +922,13 @@ class MainActivity : Activity() {
             Page.VEHICLE -> {
                 vehicleDetailView.text = lockStateSummaryText()
                 if (::hostDeviceView.isInitialized) hostDeviceView.text = hostSummaryText()
+                val bound = Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID
+                if (!bound && Prefs.departureLock(this)) Prefs.setDepartureLock(this, false)
+                departureLockRow?.visibility = if (bound) View.VISIBLE else View.GONE
+                if (::departureLockCheck.isInitialized) {
+                    val checked = bound && Prefs.departureLock(this)
+                    if (departureLockCheck.isChecked != checked) departureLockCheck.isChecked = checked
+                }
             }
             Page.SIGNAL_LOGS, Page.WAKE_LOGS -> refreshLogPage()
             Page.KEEP_ALIVE -> Unit
@@ -1107,6 +1126,7 @@ class MainActivity : Activity() {
     }
 
     private fun removeLynkCard() {
+        Prefs.setDepartureLock(this, false)
         LynkCardMonitor.remove(this)
         onCardBindingChanged(getString(R.string.widget_removed))
     }
@@ -1149,14 +1169,26 @@ class MainActivity : Activity() {
                 ui.add(logList, ui.entry(getString(R.string.signal_strength, log.rssi), format.format(Date(log.time)), R.drawable.ic_scan).view)
             }
         } else {
+            val departureSource = getString(R.string.wake_source_departure_lock)
             WakeState.wakeLogs().asReversed().forEach { log ->
                 val result = if (log.success) getString(R.string.result_success) else getString(R.string.result_failure)
-                val summary = getString(R.string.wake_log_summary, format.format(Date(log.time)), log.source)
+                val isDepartureLock = log.source == departureSource
+                val time = format.format(Date(log.time))
+                val summary = if (isDepartureLock) {
+                    getString(R.string.departure_lock_log_summary, time, log.source)
+                } else {
+                    getString(R.string.wake_log_summary, time, log.source)
+                }
+                val title = if (isDepartureLock) {
+                    getString(R.string.departure_lock_log_title, result)
+                } else {
+                    getString(R.string.wake_log_title, result)
+                }
                 val detail = log.detail.ifBlank {
                     log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }.orEmpty()
                 }
                 logList.addView(ui.wakeLogItem(
-                    getString(R.string.wake_log_title, result),
+                    title,
                     if (detail.isBlank()) summary else "$summary\n$detail",
                     log.success
                 ))

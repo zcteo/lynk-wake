@@ -15,8 +15,8 @@
 
 不做、不扩 scope：
 
-- 除「车辆状态」页的锁态检测外，不托管官方小组件、不读取车况、不点官方卡片、不处理官方确认弹窗；锁态检测只读领克官方中型卡片车锁状态，以及用户手选的车机主机经典蓝牙连接状态，均只用于已解锁时暂停唤醒；不点击/修改卡片。
-- 不做穿戴/语音/米家/自动解锁/自动锁车逻辑。
+- 除「车辆状态」页的锁态检测与默认关闭的「离车补锁」外，不托管官方小组件、不读取车况、不点官方卡片、不处理官方确认弹窗；锁态检测读取领克官方中型卡片车锁状态，以及用户手选的车机主机经典蓝牙连接状态，均用于已解锁或主机连接时暂停唤醒。「离车补锁」必须由用户显式开启（默认关闭），仅在数字钥匙广播从有到无、卡片仍显示已解锁且主机未连接时，程序化点击官方卡片锁定按钮，并只确认标题匹配上锁的官方弹窗；其他情况下不点击/修改卡片。
+- 不做穿戴/语音/米家/自动解锁逻辑；不做脱离官方卡片的手动车控，离车补锁只点击官方卡片已有的锁定按钮。
 - 不主动连接车机 GATT，只扫描 BLE 广播。
 - 不使用无障碍读屏/自动化、不后台静默拉起 Activity；仅允许 1×1 透明悬浮窗保活（无障碍开启时用 `TYPE_ACCESSIBILITY_OVERLAY`，否则 `TYPE_APPLICATION_OVERLAY`）。
 - 不修改/反编译/注入领克 App，不绕过系统权限，不修改参考项目 [`pocket-car-control`](https://github.com/zjs215/pocket-car-control) 或其他仓库。
@@ -131,12 +131,13 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 
 ### 6.5 车辆状态（卡片锁态 + 主机蓝牙）
 
-- **卡片锁态**：`LynkCardMonitor` 用 `AppWidgetHost`（`HOST_ID = 0x4c57`）只读托管领克中型卡片 `com.lynkco.vehicle.widget.ListWidgetProvider`；`createView` 后 `startListening`；仅「车辆状态」页只读展示同一 `AppWidgetHostView`（155dp，拦截触摸），不点/不改卡片。解析 `fr_unlock` / `fr_window` / `fr_kjck` / `fr_ccqk` 槽位：优先官方锁图标（`ic_ck_js_off*`/`ic_ck_js_on*`、`icon_usp_car_control_lock_close/open`）96×96 像素比对，其次 contentDescription；冲突/无法识别为 `UNKNOWN`。绑定失败走 `ACTION_APPWIDGET_BIND`（Manifest `BIND_APPWIDGET`）；绑定/解绑用 `WakeService.ACTION_RELOAD_CARD`。
+- **卡片锁态**：`LynkCardMonitor` 用 `AppWidgetHost`（`HOST_ID = 0x4c57`）托管领克中型卡片 `com.lynkco.vehicle.widget.ListWidgetProvider`；`createView` 后 `startListening`；仅「车辆状态」页展示同一 `AppWidgetHostView`（155dp，`dispatchTouchEvent` 拦截真实触摸，默认只读）。解析 `fr_unlock` / `fr_window` / `fr_kjck` / `fr_ccqk` 槽位：优先官方锁图标（`ic_ck_js_off*`/`ic_ck_js_on*`、`icon_usp_car_control_lock_close/open`）96×96 像素比对，其次 contentDescription；冲突/无法识别为 `UNKNOWN`。绑定失败走 `ACTION_APPWIDGET_BIND`（Manifest `BIND_APPWIDGET`）；绑定/解绑用 `WakeService.ACTION_RELOAD_CARD`。
+  - **离车补锁（默认关闭）**：`Prefs.departure_lock` 默认 `false`，在「车辆状态」页开关开启。解锁暂停后先至少收到一次数字钥匙广播（`pausedSignalSeen`），随后持续 `DEPARTURE_SIGNAL_LOST_MS = 10_000L` 未再收到信号，且主机蓝牙未连接、卡片仍为 `UNLOCKED` 时，调用 `LynkCardMonitor.requestLock`：后台无窗口时先手动 measure/layout（参考 `pocket-car-control`），点击 `fr_unlock` 槽位内可点击目标（`performClick`），若出现 `verify` 弹窗仅标题匹配上锁（`确认上锁车辆`·`确认锁车`·`确认锁定车辆`·`确认上锁车门`·`确认上锁`·`确认闭锁车辆`·`确认闭锁`）才点击 `tv_verify`，等待卡片变为 `LOCKED` 最多 15 秒；失败/超时或完成记录到唤醒日志并恢复原唤醒逻辑。开关关闭时行为不变。
 - **主机蓝牙**：用户在「车辆状态 → 车机蓝牙」从已配对设备手动选择（只列经典/双模，排除 `DEVICE_TYPE_LE` 与 `Lynk&CoVehicle*`，不显示 MAC）。`Prefs.host_address/host_name` 保存；变化后发 `WakeService.ACTION_RELOAD_HOST`。`WakeService` 监听 `BluetoothDevice.ACTION_ACL_CONNECTED/DISCONNECTED`（地址匹配且非 LE），启动/重载用 `BluetoothAdapter.getProfileProxy(HEADSET/A2DP)` 查询已连接设备。
   - 注意：Android 14+ 蓝牙广播来自独立 `com.android.bluetooth` 进程，接收器必须 `Context.RECEIVER_EXPORTED`；Android 17 上 `BluetoothManager.getConnectedDevices(HEADSET/A2DP)` 抛 `IllegalArgumentException: Profile not supported`，需用 profile proxy。
-- **暂停规则**：主机蓝牙已连接优先于卡片（即使卡片 `LOCKED` 也暂停，且不因 BLE 信号 60 秒消失恢复）；否则卡片 `UNLOCKED` 暂停，卡片 `LOCKED` 恢复；解锁暂停期间车机 BLE 信号持续 `UNLOCK_SIGNAL_LOST_MS = 60_000L` 消失后恢复；主机断开后回到卡片判定（卡片仍解锁则继续暂停并重新开始 60 秒计时）。暂停期间仍保持低功耗 BLE 扫描。
+- **暂停规则**：主机蓝牙已连接优先于卡片（即使卡片 `LOCKED` 也暂停，且不因 BLE 信号 60 秒消失恢复）；否则卡片 `UNLOCKED` 暂停，卡片 `LOCKED` 恢复；解锁暂停期间车机 BLE 信号持续 `UNLOCK_SIGNAL_LOST_MS = 60_000L` 消失后恢复自动唤醒；若离车补锁开启且卡片仍 `UNLOCKED`，则在 `DEPARTURE_SIGNAL_LOST_MS = 10_000L` 信号从有到无后先尝试点击官方卡片锁定；主机断开后回到卡片判定（卡片仍解锁则继续暂停并重新等待信号与计时）。暂停期间仍保持低功耗 BLE 扫描。
 - **界面**：首页依次为服务状态、数字钥匙、车辆状态、扫描记录/唤醒记录、保活设置、使用说明。服务状态三态：`未开启 / 运行中 / 暂停中`；数字钥匙副标题：已选名称或 `未选择`；车辆状态与车辆状态页「当前状态」五态：`蓝牙已连接，已解锁`（主机已连接且卡片解锁）/`蓝牙已连接`（主机已连接）/`已解锁`（仅卡片解锁）/`已锁定`（卡片锁定且主机未连接）/`未知`（其余，含未选主机且未加卡片）。
-- 「数字钥匙」页：当前数字钥匙、检测已连接数字钥匙、扫描附近数字钥匙；「车辆状态」页：当前状态、车机蓝牙、绑定/移除卡片、卡片预览、极短「说明」卡片。完整说明在「使用说明」（如何识别数字钥匙位于工作原理之前；车辆状态章节对齐界面文案）。数字钥匙文案用「数字钥匙」，「车机主机」仅指经典蓝牙主机。
+- 「数字钥匙」页：当前数字钥匙、检测已连接数字钥匙、扫描附近数字钥匙；「车辆状态」页：当前状态、车机蓝牙、离车补锁开关（仅绑定卡片后显示）、绑定/移除卡片、卡片预览、极短「说明」卡片。完整说明在「使用说明」（如何识别数字钥匙位于工作原理之前；车辆状态章节对齐界面文案）。数字钥匙文案用「数字钥匙」，「车机主机」仅指经典蓝牙主机。
 
 ## 7. 代码结构
 
@@ -145,12 +146,12 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 | `MainActivity.kt` | 权限、首页、数字钥匙页、车辆状态页、记录页、保活设置、使用说明 |
 | `DashboardUi.kt` / `DashboardViews.kt` | 动态内容绑定、弹窗交互、共用控件及 XML 属性绑定 |
 | `res/layout/` / `res/values/` / `res/drawable/` | 页面与共用布局、文案及外观配置、图标与背景；一次性尺寸直接写在布局，不为数字建立占位资源 |
-| `WakeService.kt` | BLE 扫描、唤醒与重试、解锁暂停（主机蓝牙优先于卡片）、息屏前台提升、悬浮窗 |
-| `LynkCardMonitor.kt` | 只读托管领克官方中型卡片、绑定/解绑、锁态解析 |
+| `WakeService.kt` | BLE 扫描、唤醒与重试、解锁暂停（主机蓝牙优先于卡片）、离车补锁触发、息屏前台提升、悬浮窗 |
+| `LynkCardMonitor.kt` | 托管领克官方中型卡片、绑定/解绑、锁态解析、离车补锁点击与官方上锁确认 |
 | `WakeLauncher.kt` | 唤醒链路与 5 秒 `bindService` 结果确认 |
 | `KeepAliveOverlay.kt` / `KeepAliveA11yService.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，不读屏） |
 | `BootReceiver.kt` / `WakeTileService.kt` | 开机恢复（仅 `monitoring == true`）/ 快捷设置磁贴 |
-| `Prefs.kt` | `car_name`、`car_address`、`host_name`、`host_address`、`monitoring`、`widget_id`、`exclude_from_recents`、保活确认/磁贴/日志 |
+| `Prefs.kt` | `car_name`、`car_address`、`host_name`、`host_address`、`monitoring`、`widget_id`、`departure_lock`、`exclude_from_recents`、保活确认/磁贴/日志 |
 | `WakeState.kt` | 运行/暂停/主机连接状态、最近信号与唤醒结果、最近 100 条日志持久化 |
 | `.github/workflows/release.yml` | tag 触发自动发布 |
 

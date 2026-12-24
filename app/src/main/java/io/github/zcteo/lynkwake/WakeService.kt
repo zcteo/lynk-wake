@@ -52,6 +52,9 @@ class WakeService : Service() {
     private val pausedForUnlock: Boolean get() = hostConnected || cardPausedForUnlock
     private var scanStartedWall = 0L
     private var unlockPauseStartedWall = 0L
+    // 解锁暂停后至少见到过一次数字钥匙广播，才会把后续“信号消失”视为离车。
+    private var pausedSignalSeen = false
+    private var departureLockInFlight = false
 
     private val resumeScan = object : Runnable {
         override fun run() {
@@ -74,12 +77,11 @@ class WakeService : Service() {
             val now = System.currentTimeMillis()
             val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
             val elapsed = now - last
-            if (elapsed >= UNLOCK_SIGNAL_LOST_MS) {
-                cardPausedForUnlock = false
-                unlockPauseStartedWall = 0L
-                WakeState.pausedByUnlock = false
+            val threshold = signalLostThresholdMs()
+            if (elapsed >= threshold) {
+                onUnlockSignalLost()
             } else {
-                handler.postDelayed(this, UNLOCK_SIGNAL_LOST_MS - elapsed)
+                handler.postDelayed(this, threshold - elapsed)
             }
         }
     }
@@ -88,10 +90,20 @@ class WakeService : Service() {
         if (hostConnected || !pausedForUnlock || !scanning) return
         val now = System.currentTimeMillis()
         val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
-        val remaining = (UNLOCK_SIGNAL_LOST_MS - (now - last)).coerceAtLeast(0L)
+        val remaining = (signalLostThresholdMs() - (now - last)).coerceAtLeast(0L)
         handler.removeCallbacks(signalLostCheck)
         handler.postDelayed(signalLostCheck, remaining)
     }
+
+    /** 开启离车补锁并具备全部条件时 10 秒触发；否则保持原有 60 秒暂停恢复节奏。 */
+    private fun signalLostThresholdMs(): Long =
+        if (departureLockEligible()) DEPARTURE_SIGNAL_LOST_MS else UNLOCK_SIGNAL_LOST_MS
+
+    private fun departureLockEligible(): Boolean =
+        Prefs.departureLock(this) &&
+            pausedSignalSeen &&
+            !departureLockInFlight &&
+            LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -105,6 +117,8 @@ class WakeService : Service() {
                         BluetoothAdapter.STATE_OFF -> {
                             stopScan()
                             hostConnected = false
+                            pausedSignalSeen = false
+                            handler.removeCallbacks(signalLostCheck)
                             WakeState.hostConnected = false
                             WakeState.pausedByUnlock = cardPausedForUnlock
                         }
@@ -277,6 +291,7 @@ class WakeService : Service() {
         WakeState.addSignalLog(this, wallNow, result.rssi)
 
         if (pausedForUnlock) {
+            pausedSignalSeen = true
             scheduleSignalLostCheck()
             return
         }
@@ -292,6 +307,7 @@ class WakeService : Service() {
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
         if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
             cardPausedForUnlock = true
+            pausedSignalSeen = false
             unlockPauseStartedWall = System.currentTimeMillis()
             WakeState.pausedByUnlock = pausedForUnlock
         }
@@ -412,6 +428,8 @@ class WakeService : Service() {
         }
         cardPausedForUnlock = false
         hostConnected = false
+        pausedSignalSeen = false
+        departureLockInFlight = false
         unlockPauseStartedWall = 0L
         WakeState.pausedByUnlock = false
         WakeState.hostConnected = false
@@ -439,6 +457,8 @@ class WakeService : Service() {
 
     private fun reloadCardSession() {
         cardPausedForUnlock = false
+        pausedSignalSeen = false
+        departureLockInFlight = false
         unlockPauseStartedWall = if (hostConnected) System.currentTimeMillis() else 0L
         WakeState.pausedByUnlock = hostConnected
         // 绑定/移除已释放旧 Host；订阅时复用界面刚挂载的新视图，避免界面留在旧卡片上。
@@ -453,6 +473,7 @@ class WakeService : Service() {
         Log.i(TAG, "host connected=$connected")
         if (connected) {
             // 主机蓝牙连接优先于卡片锁态：即使卡片未及时更新为已解锁也暂停唤醒。
+            handler.removeCallbacks(signalLostCheck)
             WakeState.pausedByUnlock = true
         } else if (cardPausedForUnlock) {
             // 主机断开后仍以卡片解锁为准，重新开始信号消失计时。
@@ -460,6 +481,7 @@ class WakeService : Service() {
             WakeState.pausedByUnlock = true
             if (scanning) scheduleSignalLostCheck()
         } else {
+            pausedSignalSeen = false
             unlockPauseStartedWall = 0L
             WakeState.pausedByUnlock = false
             handler.removeCallbacks(signalLostCheck)
@@ -582,12 +604,67 @@ class WakeService : Service() {
         }
     }
 
+    /**
+     * 解锁暂停期间数字钥匙信号从有到无：开关开启且卡片仍为已解锁时，
+     * 程序化点击官方卡片锁定按钮；否则维持原有的恢复自动唤醒行为。
+     */
+    private fun onUnlockSignalLost() {
+        if (departureLockInFlight) return
+        val shouldLock = departureLockEligible()
+        if (!shouldLock) {
+            clearUnlockPause()
+            return
+        }
+        departureLockInFlight = true
+        Log.i(TAG, "departure lock: signal lost while unlocked, clicking card lock")
+        LynkCardMonitor.requestLock(this) { result, detail ->
+            handler.post {
+                departureLockInFlight = false
+                if (!WakeState.running) return@post
+                val success = result == LynkCardMonitor.LockRequestResult.LOCKED
+                val source = getString(R.string.wake_source_departure_lock)
+                val resultText = getString(
+                    R.string.wake_result,
+                    source,
+                    getString(if (success) R.string.result_success else R.string.result_failure)
+                )
+                val detailText = if (success) {
+                    getString(R.string.departure_lock_success_detail)
+                } else {
+                    detail
+                }
+                WakeState.addWakeLog(
+                    this@WakeService,
+                    System.currentTimeMillis(),
+                    source,
+                    success,
+                    resultText,
+                    detailText
+                )
+                Log.i(TAG, "departure lock result=$result detail=$detail")
+                if (!success && cardPausedForUnlock) {
+                    // 一次补锁失败后恢复原唤醒逻辑，避免卡片停在已解锁时一直暂停。
+                    clearUnlockPause()
+                }
+            }
+        }
+    }
+
+    private fun clearUnlockPause() {
+        cardPausedForUnlock = false
+        pausedSignalSeen = false
+        unlockPauseStartedWall = 0L
+        WakeState.pausedByUnlock = hostConnected
+        handler.removeCallbacks(signalLostCheck)
+    }
+
     private fun onCardLockState(state: LynkCardMonitor.LockState) {
         WakeState.lockState = state
         when (state) {
             LynkCardMonitor.LockState.UNLOCKED -> {
                 if (!cardPausedForUnlock) {
                     cardPausedForUnlock = true
+                    pausedSignalSeen = false
                     if (!hostConnected) unlockPauseStartedWall = System.currentTimeMillis()
                 }
                 WakeState.pausedByUnlock = true
@@ -595,6 +672,7 @@ class WakeService : Service() {
             }
             LynkCardMonitor.LockState.LOCKED -> {
                 cardPausedForUnlock = false
+                pausedSignalSeen = false
                 if (hostConnected) {
                     // 主机蓝牙仍连接时保持暂停，优先级高于卡片锁态。
                     WakeState.pausedByUnlock = true
@@ -614,6 +692,7 @@ class WakeService : Service() {
         private const val TAG = "LynkWake"
         private const val WAKE_COOLDOWN_MS = 120_000L
         private const val UNLOCK_SIGNAL_LOST_MS = 60_000L
+        private const val DEPARTURE_SIGNAL_LOST_MS = 10_000L
         private const val WAKE_RETRY_DELAY_MS = 1_000L
         private const val WAKE_MAX_RETRIES = 5
         private const val FOREGROUND_NOTIFICATION_ID = 1001

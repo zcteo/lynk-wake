@@ -50,3 +50,15 @@ OplusAppStartupManager: isAllowStartFromStartService: prevent start com.lynkco.c
 - 正确设置：系统设置「关联启动」页面（`com.oplus.battery/com.oplus.startupapp.view.AssociateStartActivity`，受 `oplus.permission.OPLUS_COMPONENT_SAFE` 保护，adb/第三方无法直接打开），打开列表中的 **「领克」**（不是「领克唤醒」）。
 - 放行后强停领克 App 再手动唤醒成功：主进程、`:dkservice`、`MiuiService`、`DigitalKeyBgService` 均启动，无拦截日志。
 - 领克 App 已在后台时再次触发 action 允许；`bindService` 同样受该限制。
+
+## 5. 参考项目卡片点击与官方确认（2026-12-24 查阅）
+
+参考项目的领克实现主要在 `LynkWidgets.java`、`GalaxyWidgets.java`、`WidgetTree.java` 与 `LegacyLynkConfirmation.java`：
+
+- 通过 `AppWidgetHost` 创建 `HostedView`（`AppWidgetHostView` 子类），`createView` 后 `startListening`，不依赖领克 App 导出 Activity。
+- 后台没有窗口时，`GalaxyWidgets.layoutForScan` 会按屏幕宽度与卡片高度手动 `measure` / `layout`，确保 RemoteViews 子按钮有有效宽高，再调用 `performClick()`；`WidgetTree.performViewOrAdapterItemClick` 优先 `targetView.performClick()`，必要时回退到 AdapterView 的 item click。
+- 领克锁车槽位为 `fr_unlock`（图标视图名 `unlock`，加载视图 `pb_unlock`）。参考项目 `BrandConfig` 中领克卡片确认弹窗容器为 `verify`，确认按钮 `tv_verify`，取消按钮 `tv_cancel`，标题 `ty_confirm_title`。
+- 参考项目 `LegacyLynkConfirmation` 不会无脑点确认：先核对本次派发后的新卡片 revision，再要求 `ty_confirm_title` 与 `LynkConfirmation.LOCK` 的标题集合匹配（`确认上锁车辆`、`确认锁车`、`确认锁定车辆`、`确认上锁车门`、`确认上锁`、`确认闭锁车辆`、`确认闭锁`；兼容问号、`确定`、`是否确认` 等前缀），最后才点击 `tv_verify`。
+- 参考项目通过 `HOST_ID`（`pocket-car-control` 用 `0x4c43`，本项目用 `0x4c57`）托管同一个卡片，不修改卡片 RemoteViews；点击动作由 RemoteViews 自带的点击监听器/PendingIntent 完成。`HostedView` 拦截真实触摸只影响手指操作，程序化 `performClick()` 仍会触发官方按钮逻辑。
+
+因此本项目的「离车补锁」复用同一套托管 View：默认 `dispatchTouchEvent` 返回 false 保持只读；仅在开关开启且数字钥匙广播从有到无、卡片仍为已解锁时，手动 layout 后 `performClick` 锁车按钮，并只对上锁标题的确认弹窗点击 `tv_verify`。

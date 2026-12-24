@@ -19,6 +19,7 @@ object Prefs {
     private const val KEY_SIGNAL_LOGS = "signal_logs"
     private const val KEY_WAKE_LOGS = "wake_logs"
     private const val KEY_WIDGET_ID = "widget_id"
+    private const val KEY_DEPARTURE_LOCK = "departure_lock"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -119,6 +120,14 @@ object Prefs {
 
     fun setWidgetId(context: Context, widgetId: Int) {
         prefs(context).edit().putInt(KEY_WIDGET_ID, widgetId).apply()
+    }
+
+    /** 离车后卡片仍显示已解锁时，是否自动点击卡片锁定按钮；默认关闭。 */
+    fun departureLock(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DEPARTURE_LOCK, false)
+
+    fun setDepartureLock(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DEPARTURE_LOCK, enabled).apply()
     }
 
     fun wakeLogsRaw(context: Context): String =
