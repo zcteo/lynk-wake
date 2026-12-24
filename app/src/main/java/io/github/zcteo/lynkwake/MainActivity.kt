@@ -55,10 +55,14 @@ class MainActivity : Activity() {
     private lateinit var ui: DashboardUi
     private lateinit var pageContent: LinearLayout
     private lateinit var addressView: TextView
+    private lateinit var keySummaryView: TextView
+    private lateinit var vehicleStatusView: TextView
+    private lateinit var vehicleDetailView: TextView
     private lateinit var statusView: TextView
     private lateinit var signalLogView: TextView
     private lateinit var wakeLogView: TextView
     private lateinit var scanButton: TextView
+    private var selectionScanEndsAt = 0L
     private lateinit var serviceSwitch: DashboardSwitch
     private lateinit var accessibilityButton: TextView
     private lateinit var overlayButton: TextView
@@ -68,6 +72,10 @@ class MainActivity : Activity() {
     private lateinit var tileView: TextView
     private lateinit var hideRecentsCheck: DashboardSwitch
     private lateinit var logList: LinearLayout
+    private lateinit var hostDeviceView: TextView
+    private lateinit var scanResultsContainer: LinearLayout
+    private var scanResultsSignature: String? = null
+    private var scanEmptyNotice = false
     private var shownCardView: View? = null
     private var pendingWidgetBindId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     private var displayedLogs: List<*>? = null
@@ -76,8 +84,8 @@ class MainActivity : Activity() {
         OnBackInvokedCallback { showPage(Page.HOME) }
     } else null
 
-    private enum class Page { HOME, VEHICLE, SIGNAL_LOGS, WAKE_LOGS, KEEP_ALIVE, HELP }
-    private enum class BluetoothAction { START_MONITORING, DETECT_CONNECTED_CAR, SCAN_NEARBY }
+    private enum class Page { HOME, KEY, VEHICLE, SIGNAL_LOGS, WAKE_LOGS, KEEP_ALIVE, HELP }
+    private enum class BluetoothAction { START_MONITORING, DETECT_CONNECTED_CAR, SCAN_NEARBY, CHOOSE_HOST }
     private var pendingBluetoothAction: BluetoothAction? = null
     private var pendingBluetoothActionId: String? = null
     private var waitingForBluetoothSettings = false
@@ -105,7 +113,8 @@ class MainActivity : Activity() {
     private val selectionTimeout = Runnable {
         if (selectionScanning) {
             stopSelectionScan()
-            showScanResults()
+            scanEmptyNotice = groupedDevices().isEmpty()
+            updateScanResultsView(force = true)
         }
     }
 
@@ -192,6 +201,7 @@ class MainActivity : Activity() {
         }
         val title = when (page) {
             Page.HOME -> "领克唤醒"
+            Page.KEY -> "数字钥匙"
             Page.VEHICLE -> "车辆状态"
             Page.SIGNAL_LOGS -> "扫描记录"
             Page.WAKE_LOGS -> "唤醒记录"
@@ -224,6 +234,7 @@ class MainActivity : Activity() {
         setContentView(root)
         when (page) {
             Page.HOME -> buildHomePage()
+            Page.KEY -> buildKeyPage()
             Page.VEHICLE -> buildVehiclePage()
             Page.SIGNAL_LOGS, Page.WAKE_LOGS -> buildLogPage()
             Page.KEEP_ALIVE -> buildKeepAlivePage()
@@ -241,8 +252,12 @@ class MainActivity : Activity() {
         statusView = service.subtitle
         ui.add(pageContent, service.view)
 
+        val key = ui.entry("数字钥匙", "", DashboardIcon.BLUETOOTH) { showPage(Page.KEY) }
+        keySummaryView = key.subtitle
+        ui.add(pageContent, key.view)
+
         val vehicle = ui.entry("车辆状态", "", DashboardIcon.CAR) { showPage(Page.VEHICLE) }
-        addressView = vehicle.subtitle
+        vehicleStatusView = vehicle.subtitle
         ui.add(pageContent, vehicle.view)
 
         val records = LinearLayout(this)
@@ -266,18 +281,19 @@ class MainActivity : Activity() {
         }.view)
     }
 
-    private fun buildVehiclePage() {
-        val selected = ui.entry("当前车辆", "", DashboardIcon.CAR, showArrow = false)
+    private fun buildKeyPage() {
+        val selected = ui.entry("当前数字钥匙", "", DashboardIcon.CAR, showArrow = false)
         addressView = selected.subtitle
         ui.add(pageContent, selected.view)
 
-        ui.add(pageContent, ui.entry("检测已连接车机", "从已连接的数字钥匙中选择", DashboardIcon.CAR) {
+        ui.add(pageContent, ui.entry("检测已连接数字钥匙", "从已连接的设备中选择", DashboardIcon.CAR) {
             detectConnectedCar()
         }.view)
-        val scan = ui.entry("扫描附近车机", "扫描附近车机（10 秒）", DashboardIcon.SCAN) {
+        val scan = ui.entry("扫描附近数字钥匙", "扫描附近数字钥匙（10 秒）", DashboardIcon.SCAN) {
             if (selectionScanning) {
                 stopSelectionScan()
-                showScanResults()
+                scanEmptyNotice = false
+                updateScanResultsView(force = true)
             } else {
                 startSelectionScan()
             }
@@ -285,12 +301,29 @@ class MainActivity : Activity() {
         scanButton = scan.subtitle
         ui.add(pageContent, scan.view)
 
+        scanResultsContainer = ui.column()
+        scanResultsSignature = null
+        scanEmptyNotice = false
+        pageContent.addView(scanResultsContainer, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+    }
+
+    private fun buildVehiclePage() {
+        val current = ui.entry("当前状态", "", DashboardIcon.SHIELD, showArrow = false)
+        vehicleDetailView = current.subtitle
+        ui.add(pageContent, current.view)
+
+        val host = ui.entry("车机主机蓝牙", "", DashboardIcon.BLUETOOTH) { chooseHostBluetooth() }
+        hostDeviceView = host.subtitle
+        ui.add(pageContent, host.view)
+
         if (Prefs.widgetId(this) == AppWidgetManager.INVALID_APPWIDGET_ID) {
             ui.add(pageContent, ui.entry("绑定领克官方卡片", "从官方桌面中型卡片读取车锁状态", DashboardIcon.CAR) {
                 bindLynkCard()
             }.view)
         } else {
-            ui.add(pageContent, ui.entry("移除卡片绑定", "不再读取锁态，恢复持续唤醒", DashboardIcon.CAR) {
+            ui.add(pageContent, ui.entry("移除卡片绑定", "不再读取卡片锁态", DashboardIcon.CAR) {
                 confirmRemoveLynkCard()
             }.view)
         }
@@ -306,9 +339,6 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(LynkCardMonitor.HEIGHT_DP)
             ).apply { bottomMargin = dp(8) })
             shownCardView = cardView
-            ui.add(pageContent, ui.text("只读展示领克官方卡片，不可在此操作", 12f, DashboardUi.MUTED).apply {
-                setPadding(dp(8), 0, dp(8), dp(6))
-            })
         } else {
             shownCardView = null
             if (Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -318,10 +348,7 @@ class MainActivity : Activity() {
             }
         }
 
-        ui.section(pageContent, "说明",
-            "绑定后读取领克官方桌面中型卡片的车锁状态：" +
-                "检测到已解锁时暂停唤醒领克 App，直到卡片显示已锁定，或车机蓝牙信号持续 1 分钟消失后恢复自动唤醒。" +
-                "未绑定或读不到锁态时保持原有唤醒逻辑。本功能只读卡片状态，不点击、不修改领克卡片。")
+        ui.section(pageContent, "说明", "用于判断车锁状态：已解锁或主机蓝牙已连接时暂停唤醒。")
     }
 
     private fun buildLogPage() {
@@ -366,30 +393,33 @@ class MainActivity : Activity() {
             hideRecentsCheck.performClick()
         }.view)
         ui.section(pageContent, "保活说明",
-            "建议先锁定最近任务，再允许后台运行、自启动并忽略电池优化。" +
+            "建议先完成「最近任务锁定」，再完成「允许自启动」和「电池优化豁免」。" +
                 "OPPO / ColorOS 还需在系统应用详情的「耗电管理」中选择「完全允许后台行为」（部分版本为「允许后台活动」），" +
-                "仅忽略电池优化仍可能暂停锁屏扫描。" +
+                "仅「电池优化豁免」仍可能暂停锁屏扫描。" +
                 "息屏时临时使用静默前台服务保持扫描频率，亮屏后撤销，不保留亮屏常驻通知。" +
-                "无障碍保活为可选项，仅使用透明悬浮窗，不读取屏幕内容；未开启时，悬浮窗保活可作为备用，系统可能显示悬浮窗提示。" +
-                "后台运行、自启动和最近任务锁定需手动确认，修改系统设置后请回来更新确认状态。")
+                "「无障碍保活」为可选项，仅使用透明悬浮窗，不读取屏幕内容；未开启时，「悬浮窗保活」可作为备用，系统可能显示悬浮窗提示。" +
+                "「允许自启动」「最近任务锁定」需手动确认，修改系统设置后请回来更新确认状态。")
         updateKeepAliveUi()
     }
 
     private fun buildHelpPage() {
         ui.section(pageContent, "如何使用",
             "1. 在领克 App 中绑定数字钥匙，并开启接近解锁、远离上锁\n" +
-                "2. 在「车辆状态」中检测已连接车机，或靠近车辆扫描选择\n" +
-                "3. 打开首页服务总开关，并按需完成保活设置")
+                "2. 在「数字钥匙」中点击「检测已连接数字钥匙」或「扫描附近数字钥匙」选择本车\n" +
+                "3. 打开首页「服务状态」开关，并按需完成「保活设置」")
+        ui.section(pageContent, "如何识别数字钥匙",
+            "数字钥匙蓝牙名称为 Lynk&CoVehicle 加数字，例如 Lynk&CoVehicle123；" +
+                "经典蓝牙 LYNK&CO 是车机主机，不是数字钥匙。" +
+                "数字钥匙请在「数字钥匙」中检测或扫描选择；车机主机请在「车辆状态 → 车机主机蓝牙」中选择。" +
+                "推荐先在领克 App 连接本车钥匙，再点击「检测已连接数字钥匙」。")
         ui.section(pageContent, "工作原理",
-            "发现已选车机的 BLE 广播后，唤醒领克 App，由官方 App 执行接近解锁和远离上锁。" +
-                "本应用只扫描广播，不主动连接车机，不执行车控。唤醒后暂停扫描 2 分钟，以减少耗电和重复唤醒。")
-        ui.section(pageContent, "车辆锁态检测",
-            "可在「车辆锁态检测」绑定领克官方桌面中型卡片，只读读取车锁状态。" +
-                "检测到车辆已解锁时暂停唤醒领克 App；卡片显示已锁定，或车机蓝牙信号持续 1 分钟消失后恢复自动唤醒。" +
-                "未绑定卡片或无法识别锁态时，保持原唤醒逻辑。需要先在桌面添加领克官方中型卡片，车锁应显示在卡片槽位中。")
-        ui.section(pageContent, "如何识别车机",
-            "数字钥匙名称为 Lynk&CoVehicle 加数字，例如 Lynk&CoVehicle123。" +
-                "经典蓝牙 LYNK&CO 是车机主机，不是数字钥匙。推荐先在领克 App 连接本车钥匙，再检测已连接车机。")
+            "发现已选数字钥匙的 BLE 广播后，唤醒领克 App，由官方 App 执行接近解锁和远离上锁。" +
+                "本应用只扫描广播，不主动连接数字钥匙，不执行车控。唤醒后暂停扫描 2 分钟，以减少耗电和重复唤醒。")
+        ui.section(pageContent, "车辆状态",
+            "点击「绑定领克官方卡片」后，只读读取领克官方桌面中型卡片的车锁状态；已绑定时显示「移除卡片绑定」，移除后不再读取卡片锁态（主机蓝牙未连接时恢复持续唤醒）。不点击、不修改领克卡片。\n\n" +
+                "也可点击「车机主机蓝牙」，从已配对蓝牙里手动选择车机主机（如 LYNK&CO，不是数字钥匙 Lynk&CoVehicle）。手机连接到主机蓝牙时优先视为车辆已解锁并暂停唤醒，即使卡片仍显示已锁定；主机断开后恢复按卡片锁态判断。\n\n" +
+                "「当前状态」与首页「车辆状态」显示：蓝牙已连接，已解锁（主机蓝牙已连接且卡片显示已解锁）/ 蓝牙已连接（主机蓝牙已连接，卡片未显示已解锁）/ 已解锁（卡片显示已解锁）/ 已锁定（卡片显示已锁定且主机蓝牙未连接）/ 未知（其余情况，如未选择主机蓝牙且未添加卡片）。\n\n" +
+                "卡片显示已解锁时暂停唤醒领克 App，直到卡片显示已锁定，或数字钥匙蓝牙信号持续 1 分钟消失后恢复自动唤醒；未绑定卡片且未连接主机蓝牙、或读不到锁态时，保持原有唤醒逻辑。")
         ui.section(pageContent, "OPPO / ColorOS 关联启动",
             "如果唤醒被系统拦截，请在手机系统设置的「关联启动」页面打开「领克」。" +
                 "该设置在手机系统中，设置对象为官方「领克」App。")
@@ -399,7 +429,7 @@ class MainActivity : Activity() {
         ui.section(pageContent, "后台运行",
             "在「保活设置」中配置后台权限。后台检测开启后会记录状态，应用再次打开时尝试恢复。" +
                 "可在「保活设置 → 快捷开关唤起」添加通知栏快捷开关，应用被系统回收后，点击可重新开启后台检测，再次点击关闭。" +
-                "打开服务总开关时，会提醒尚未完成或确认的保活项目；无障碍保活不计入提醒。开机恢复仍取决于系统自启动和后台限制。")
+                "打开首页「服务状态」开关时，会提醒尚未完成或确认的保活项目；无障碍保活不计入提醒。开机恢复仍取决于系统自启动和后台限制。")
     }
 
     override fun onResume() {
@@ -468,6 +498,7 @@ class MainActivity : Activity() {
         WakeState.running = false
         WakeState.scanning = false
         WakeState.pausedByUnlock = false
+        WakeState.hostConnected = false
         WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
         WakeState.status = "已停止"
     }
@@ -478,7 +509,7 @@ class MainActivity : Activity() {
             return
         }
         if (noCarSelected()) {
-            toast("请先选择车机")
+            toast("请先选择数字钥匙")
             return
         }
         if (!isBluetoothEnabled()) {
@@ -818,7 +849,7 @@ class MainActivity : Activity() {
         }
 
         when (matches.size) {
-            0 -> toast("未发现已连接的领克车机。请先打开领克 App 连接本车钥匙，再回来点击检测。")
+            0 -> toast("未发现已连接的领克数字钥匙。请先打开领克 App 连接本车钥匙，再回来点击检测。")
             1 -> {
                 val entry = matches.entries.first()
                 Prefs.setName(this, entry.key)
@@ -826,7 +857,7 @@ class MainActivity : Activity() {
                 toast("已选择 ${entry.key}")
                 refreshUi()
             }
-            else -> toast("检测到多台领克车机：${matches.keys.joinToString("、")}，请只连接本车钥匙后重试。")
+            else -> toast("检测到多个领克数字钥匙：${matches.keys.joinToString("、")}，请只连接本车钥匙后重试。")
         }
     }
 
@@ -857,6 +888,9 @@ class MainActivity : Activity() {
 
         stopSelectionScan()
         found.clear()
+        scanEmptyNotice = false
+        scanResultsSignature = null
+        updateScanResultsView(force = true)
 
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -877,6 +911,8 @@ class MainActivity : Activity() {
                 handler.post {
                     toast("扫描失败（$errorCode）")
                     stopSelectionScan()
+                    scanEmptyNotice = false
+                    updateScanResultsView(force = true)
                 }
             }
         }
@@ -894,7 +930,8 @@ class MainActivity : Activity() {
         scanner = leScanner
         scanCallback = callback
         selectionScanning = true
-        scanButton.text = "正在扫描 · 点击停止"
+        selectionScanEndsAt = SystemClock.elapsedRealtime() + SELECTION_SCAN_MS
+        updateScanButtonText()
         handler.removeCallbacks(selectionTimeout)
         handler.postDelayed(selectionTimeout, SELECTION_SCAN_MS)
     }
@@ -912,18 +949,30 @@ class MainActivity : Activity() {
             .sortedByDescending { it.second.rssi }
     }
 
-    private fun showScanResults() {
+    /** 在「扫描附近数字钥匙」下方直接展示名称与信号强度，不弹窗。 */
+    private fun updateScanResultsView(force: Boolean = false) {
+        if (!::scanResultsContainer.isInitialized) return
         val items = groupedDevices()
+        val selectedName = Prefs.name(this)
+        val showEmpty = items.isEmpty() && !selectionScanning && scanEmptyNotice
+        val signature = buildString {
+            append(showEmpty).append('|').append(selectedName)
+            for ((name, result) in items) append('|').append(name).append(':').append(result.rssi)
+        }
+        if (!force && signature == scanResultsSignature) return
+        scanResultsSignature = signature
+        scanResultsContainer.removeAllViews()
         if (items.isEmpty()) {
-            ui.showDialog(
-                title = "扫描结果",
-                message = "未发现 Lynk&CoVehicle 设备，请靠近车机或先在领克 App 连接钥匙。",
-                positive = DialogAction("知道了")
-            )
+            if (showEmpty) {
+                val hint = ui.text("附近未发现领克数字钥匙", 14f, DashboardUi.MUTED).apply {
+                    setPadding(dp(8), 0, dp(8), dp(8))
+                }
+                scanResultsContainer.addView(hint, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
             return
         }
-        val selectedName = Prefs.name(this)
-        val list = ui.column()
         for ((name, result) in items) {
             val address = try {
                 result.device.address
@@ -931,16 +980,12 @@ class MainActivity : Activity() {
                 continue
             }
             val selected = name.equals(selectedName, ignoreCase = true)
-            ui.add(list, ui.entry(name, "${result.rssi} dBm${if (selected) " · 已选择" else ""}", DashboardIcon.CAR) {
-                ui.dismissDialog()
-                selectDevice(name, address)
-            }.view)
+            val subtitle = "${result.rssi} dBm${if (selected) " · 已选择" else ""}"
+            val row = ui.entry(name, subtitle, DashboardIcon.CAR) { selectDevice(name, address) }
+            scanResultsContainer.addView(row.view, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) })
         }
-        ui.showDialog(
-            title = "扫描结果",
-            positive = DialogAction("取消"),
-            content = list
-        )
     }
 
     private fun deviceName(result: ScanResult): String? {
@@ -956,6 +1001,7 @@ class MainActivity : Activity() {
     private fun selectDevice(name: String, address: String) {
         Prefs.setName(this, name)
         Prefs.setAddress(this, address)
+        scanEmptyNotice = false
         stopSelectionScan()
         toast("已选择 $name")
         refreshUi()
@@ -969,14 +1015,24 @@ class MainActivity : Activity() {
         scanner = null
         scanCallback = null
         selectionScanning = false
+        selectionScanEndsAt = 0L
         if (oldScanner != null && oldCallback != null) {
             try {
                 oldScanner.stopScan(oldCallback)
             } catch (_: Exception) {
             }
         }
-        if (::scanButton.isInitialized) {
-            scanButton.text = "扫描附近车机（10 秒）"
+        updateScanButtonText()
+    }
+
+    private fun updateScanButtonText() {
+        if (!::scanButton.isInitialized) return
+        if (selectionScanning) {
+            val remainingMs = selectionScanEndsAt - SystemClock.elapsedRealtime()
+            val seconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L)
+            scanButton.text = "正在扫描 · ${seconds} 秒（点击停止）"
+        } else {
+            scanButton.text = "扫描附近数字钥匙（10 秒）"
         }
     }
 
@@ -991,11 +1047,12 @@ class MainActivity : Activity() {
                 val active = WakeState.running || Prefs.monitoring(this)
                 serviceSwitch.isChecked = active
                 statusView.text = when {
-                    !permissionsGranted -> "未开启 · 缺少附近设备权限"
-                    active -> WakeState.status.ifEmpty { "正在启动" }
-                    else -> "未开启"
+                    !active -> "未开启"
+                    WakeState.pausedByUnlock -> "暂停中"
+                    else -> "运行中"
                 }
-                addressView.text = vehicleStateSummary()
+                keySummaryView.text = selectedCarLabel()
+                vehicleStatusView.text = lockStateSummaryText()
                 signalLogView.text = if (WakeState.lastSeenAt > 0L) {
                     "${formatRelativeTime(System.currentTimeMillis() - WakeState.lastSeenAt)} · ${WakeState.lastRssi} dBm"
                 } else "暂无记录"
@@ -1008,8 +1065,14 @@ class MainActivity : Activity() {
                     "${formatRelativeTime(System.currentTimeMillis() - WakeState.lastWakeAt)} · $result"
                 } else "暂无记录"
             }
+            Page.KEY -> {
+                addressView.text = selectedCarLabel()
+                updateScanButtonText()
+                updateScanResultsView()
+            }
             Page.VEHICLE -> {
-                addressView.text = vehicleDetailText()
+                vehicleDetailView.text = lockStateSummaryText()
+                if (::hostDeviceView.isInitialized) hostDeviceView.text = hostSummaryText()
             }
             Page.SIGNAL_LOGS, Page.WAKE_LOGS -> refreshLogPage()
             Page.KEEP_ALIVE -> Unit
@@ -1019,11 +1082,17 @@ class MainActivity : Activity() {
 
     private fun selectedCarLabel(): String = when {
         Prefs.name(this).isNotEmpty() -> Prefs.name(this)
-        Prefs.address(this).isNotEmpty() -> "已选择车机"
+        Prefs.address(this).isNotEmpty() -> "已选择数字钥匙"
         else -> "未选择"
     }
 
-    private fun vehicleDetailText(): String = "${selectedCarLabel()} · ${cardSummaryText()}"
+    private fun hostSummaryText(): String {
+        val name = Prefs.hostName(this)
+        val address = Prefs.hostAddress(this)
+        if (name.isEmpty() && address.isEmpty()) return "未选择 · 从已配对蓝牙中选择"
+        val label = name.ifEmpty { "已选择主机" }
+        return if (WakeState.hostConnected) "$label · 已连接" else label
+    }
 
     private fun detachHostedCard() {
         shownCardView?.let { view -> (view.parent as? ViewGroup)?.removeView(view) }
@@ -1031,22 +1100,142 @@ class MainActivity : Activity() {
         LynkCardMonitor.detachUi()
     }
 
-    private fun vehicleStateSummary(): String {
-        if (Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID
-            && (WakeState.running || Prefs.monitoring(this))
-        ) {
-            return cardSummaryText()
+    private fun lockStateSummaryText(): String {
+        // 主机蓝牙连接优先级最高；即使卡片仍显示锁定，也按已连接处理。
+        if (WakeState.hostConnected) {
+            return if (WakeState.lockState == LynkCardMonitor.LockState.UNLOCKED) {
+                "蓝牙已连接，已解锁"
+            } else {
+                "蓝牙已连接"
+            }
         }
-        return selectedCarLabel()
+        if (WakeState.pausedByUnlock || WakeState.lockState == LynkCardMonitor.LockState.UNLOCKED) {
+            return "已解锁"
+        }
+        if (WakeState.lockState == LynkCardMonitor.LockState.LOCKED) return "已锁定"
+        return "未知"
     }
 
-    private fun cardSummaryText(): String {
-        if (Prefs.widgetId(this) == AppWidgetManager.INVALID_APPWIDGET_ID) return "未绑定"
-        if (!WakeState.running && !Prefs.monitoring(this)) return "已绑定"
-        return when {
-            WakeState.pausedByUnlock || WakeState.lockState == LynkCardMonitor.LockState.UNLOCKED -> "已解锁"
-            WakeState.lockState == LynkCardMonitor.LockState.LOCKED -> "已锁定"
-            else -> "未知"
+    private fun chooseHostBluetooth() {
+        if (!hasPermissions()) {
+            requestBluetoothPermissions(BluetoothAction.CHOOSE_HOST)
+            return
+        }
+        if (!isBluetoothEnabled()) {
+            showBluetoothEnableGuide(BluetoothAction.CHOOSE_HOST)
+            return
+        }
+        showHostPicker()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun showHostPicker() {
+        if (!hasPermissions()) {
+            requestBluetoothPermissions(BluetoothAction.CHOOSE_HOST)
+            return
+        }
+        if (!isBluetoothEnabled()) {
+            showBluetoothEnableGuide(BluetoothAction.CHOOSE_HOST)
+            return
+        }
+        val adapter = adapter()
+        if (adapter == null) {
+            toast("蓝牙不可用")
+            return
+        }
+        val bonded = try {
+            adapter.bondedDevices
+        } catch (_: SecurityException) {
+            null
+        }
+        if (bonded == null) {
+            toast("无法读取已配对蓝牙")
+            return
+        }
+        // 只列出经典/双模设备，并排除数字钥匙（LE 设备 / Lynk&CoVehicle 名称）。
+        val devices = bonded.filter { device ->
+            try {
+                if (device.type == BluetoothDevice.DEVICE_TYPE_LE) return@filter false
+                val name = device.name
+                !(name != null && VEHICLE_NAME.matches(name))
+            } catch (_: SecurityException) {
+                false
+            }
+        }.sortedBy { device ->
+            try {
+                device.name?.lowercase(Locale.getDefault()).orEmpty()
+            } catch (_: SecurityException) {
+                ""
+            }
+        }
+        if (devices.isEmpty()) {
+            ui.showDialog(
+                title = "车机主机蓝牙",
+                message = "未找到已配对的经典蓝牙设备。\n\n请先在系统蓝牙设置中与车机主机（如 LYNK&CO）完成配对，再回来选择。数字钥匙蓝牙不会显示在这里。",
+                positive = DialogAction("知道了")
+            )
+            return
+        }
+        val selectedAddress = Prefs.hostAddress(this)
+        val list = ui.column()
+        for (device in devices) {
+            val address = try {
+                device.address
+            } catch (_: SecurityException) {
+                continue
+            }
+            val name = try {
+                device.name?.takeIf { it.isNotBlank() }
+            } catch (_: SecurityException) {
+                null
+            } ?: "未命名设备"
+            val typeLabel = try {
+                when (device.type) {
+                    BluetoothDevice.DEVICE_TYPE_DUAL -> "经典/双模蓝牙"
+                    BluetoothDevice.DEVICE_TYPE_CLASSIC -> "经典蓝牙"
+                    else -> "已配对蓝牙"
+                }
+            } catch (_: SecurityException) {
+                "已配对蓝牙"
+            }
+            val selected = address.equals(selectedAddress, ignoreCase = true)
+            ui.add(list, ui.entry(name, if (selected) "已选择 · $typeLabel" else typeLabel, DashboardIcon.BLUETOOTH) {
+                ui.dismissDialog()
+                selectHostDevice(name, address)
+            }.view)
+        }
+        ui.showDialog(
+            title = "车机主机蓝牙",
+            content = list,
+            positive = DialogAction("取消"),
+            negative = if (selectedAddress.isNotEmpty()) DialogAction("取消选择") {
+                clearHostDevice()
+            } else null
+        )
+    }
+
+    private fun selectHostDevice(name: String, address: String) {
+        Prefs.setHostName(this, name)
+        Prefs.setHostAddress(this, address)
+        notifyHostChanged()
+        toast("已选择主机 $name")
+        refreshUi()
+    }
+
+    private fun clearHostDevice() {
+        Prefs.setHostName(this, "")
+        Prefs.setHostAddress(this, "")
+        notifyHostChanged()
+        toast("已取消车机主机")
+        refreshUi()
+    }
+
+    private fun notifyHostChanged() {
+        if (WakeState.running || Prefs.monitoring(this)) {
+            try {
+                startService(Intent(this, WakeService::class.java).setAction(WakeService.ACTION_RELOAD_HOST))
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1092,7 +1281,7 @@ class MainActivity : Activity() {
     private fun confirmRemoveLynkCard() {
         ui.showDialog(
             title = "移除卡片绑定",
-            message = "移除后将不再读取领克卡片锁态，自动唤醒恢复为持续唤醒。",
+            message = "移除后将不再读取领克卡片锁态；若主机蓝牙未连接，自动唤醒恢复为持续唤醒。",
             positive = DialogAction("移除") { removeLynkCard() },
             negative = DialogAction("取消")
         )
@@ -1133,7 +1322,7 @@ class MainActivity : Activity() {
         displayedLogs = logs
         logList.removeAllViews()
         if (logs.isEmpty()) {
-            ui.section(logList, "暂无记录", if (signals) "开启服务并发现车机后，扫描记录会显示在这里" else "自动或手动唤醒后，结果会显示在这里")
+            ui.section(logList, "暂无记录", if (signals) "开启服务并发现数字钥匙后，扫描记录会显示在这里" else "自动或手动唤醒后，结果会显示在这里")
             return
         }
         val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
@@ -1247,7 +1436,8 @@ class MainActivity : Activity() {
         when (action) {
             BluetoothAction.START_MONITORING -> requestStartMonitoring()
             BluetoothAction.DETECT_CONNECTED_CAR -> detectConnectedCar()
-            BluetoothAction.SCAN_NEARBY -> if (currentPage == Page.VEHICLE) startSelectionScan()
+            BluetoothAction.SCAN_NEARBY -> if (currentPage == Page.KEY) startSelectionScan()
+            BluetoothAction.CHOOSE_HOST -> if (currentPage == Page.VEHICLE) showHostPicker()
             null -> Unit
         }
     }
@@ -1258,9 +1448,9 @@ class MainActivity : Activity() {
         bluetoothPermissionDialog = ui.showDialog(
             title = "需要附近设备权限",
             message = if (needsSettings) {
-                "检测车机和后台唤醒需要附近设备权限。请进入本应用的权限设置，允许访问「附近设备」（部分系统显示为「附近的设备」），完成后返回应用。"
+                "检测数字钥匙和后台唤醒需要附近设备权限。请进入本应用的权限设置，允许访问「附近设备」（部分系统显示为「附近的设备」），完成后返回应用。"
             } else {
-                "检测车机和后台唤醒需要附近设备权限，请授权后使用。"
+                "检测数字钥匙和后台唤醒需要附近设备权限，请授权后使用。"
             },
             positive = DialogAction(if (needsSettings) "去设置" else "授权") {
                 if (needsSettings) {
@@ -1284,7 +1474,7 @@ class MainActivity : Activity() {
     private fun showBluetoothEnableGuide(action: BluetoothAction) {
         ui.showDialog(
             title = "请先打开蓝牙",
-            message = "检测车机和后台唤醒需要打开手机蓝牙。请前往系统设置开启蓝牙，返回后继续刚才的操作。",
+            message = "检测数字钥匙和后台唤醒需要打开手机蓝牙。请前往系统设置开启蓝牙，返回后继续刚才的操作。",
             positive = DialogAction("去设置") {
                 rememberBluetoothAction(action)
                 waitingForBluetoothEnable = openBluetoothSettings()

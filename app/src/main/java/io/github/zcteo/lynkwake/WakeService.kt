@@ -8,7 +8,9 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -44,7 +46,10 @@ class WakeService : Service() {
     private var inForeground = false
     private var cardSubscribed = false
     private val cardListener: (LynkCardMonitor.LockState) -> Unit = { state -> onCardLockState(state) }
-    private var pausedForUnlock = false
+    // 主机蓝牙连接与卡片解锁任一成立时暂停唤醒，其中主机连接优先级更高。
+    private var cardPausedForUnlock = false
+    private var hostConnected = false
+    private val pausedForUnlock: Boolean get() = hostConnected || cardPausedForUnlock
     private var scanStartedWall = 0L
     private var unlockPauseStartedWall = 0L
 
@@ -65,11 +70,13 @@ class WakeService : Service() {
     private val signalLostCheck = object : Runnable {
         override fun run() {
             if (!WakeState.running || !pausedForUnlock || !scanning) return
+            // 主机蓝牙已连接时视为已解锁，不因 BLE 信号消失恢复唤醒。
+            if (hostConnected) return
             val now = System.currentTimeMillis()
             val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
             val elapsed = now - last
             if (elapsed >= UNLOCK_SIGNAL_LOST_MS) {
-                pausedForUnlock = false
+                cardPausedForUnlock = false
                 unlockPauseStartedWall = 0L
                 WakeState.pausedByUnlock = false
                 WakeState.status = "车机信号消失，恢复自动唤醒"
@@ -80,7 +87,7 @@ class WakeService : Service() {
     }
 
     private fun scheduleSignalLostCheck() {
-        if (!pausedForUnlock || !scanning) return
+        if (hostConnected || !pausedForUnlock || !scanning) return
         val now = System.currentTimeMillis()
         val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
         val remaining = (UNLOCK_SIGNAL_LOST_MS - (now - last)).coerceAtLeast(0L)
@@ -96,9 +103,13 @@ class WakeService : Service() {
                         BluetoothAdapter.STATE_ON -> {
                             WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
                             scheduleScan()
+                            refreshHostConnectionFromProfiles()
                         }
                         BluetoothAdapter.STATE_OFF -> {
                             stopScan()
+                            hostConnected = false
+                            WakeState.hostConnected = false
+                            WakeState.pausedByUnlock = cardPausedForUnlock
                             WakeState.status = "蓝牙已关闭"
                         }
                     }
@@ -106,6 +117,8 @@ class WakeService : Service() {
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
                     syncForegroundState()
                 }
+                BluetoothDevice.ACTION_ACL_CONNECTED -> handleHostAclChanged(intent, true)
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> handleHostAclChanged(intent, false)
             }
         }
     }
@@ -117,9 +130,13 @@ class WakeService : Service() {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            // 蓝牙 ACL/状态广播由独立的 com.android.bluetooth 进程发送（不是 system_server），
+            // Android 14+ 下仅 RECEIVER_EXPORTED 能收到；这些均为受保护的系统广播，第三方无法伪造。
+            registerReceiver(systemReceiver, filter, Context.RECEIVER_EXPORTED)
         } else {
             registerReceiver(systemReceiver, filter)
         }
@@ -132,6 +149,14 @@ class WakeService : Service() {
         if (intent?.action == ACTION_RELOAD_CARD) {
             if (WakeState.running) {
                 reloadCardSession()
+                return START_STICKY
+            }
+            if (Prefs.monitoringState(this) != true) return START_NOT_STICKY
+            // 服务已停止但记录仍为运行中：继续走正常启动流程。
+        }
+        if (intent?.action == ACTION_RELOAD_HOST) {
+            if (WakeState.running) {
+                reloadHostSession()
                 return START_STICKY
             }
             if (Prefs.monitoringState(this) != true) return START_NOT_STICKY
@@ -166,6 +191,7 @@ class WakeService : Service() {
             WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
             scheduleScan()
         }
+        refreshHostConnectionFromProfiles()
         return START_STICKY
     }
 
@@ -298,9 +324,9 @@ class WakeService : Service() {
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
         if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
-            pausedForUnlock = true
+            cardPausedForUnlock = true
             unlockPauseStartedWall = System.currentTimeMillis()
-            WakeState.pausedByUnlock = true
+            WakeState.pausedByUnlock = pausedForUnlock
         }
         wakeOfficialApp(0)
     }
@@ -426,9 +452,11 @@ class WakeService : Service() {
             LynkCardMonitor.unsubscribe(cardListener)
             cardSubscribed = false
         }
-        pausedForUnlock = false
+        cardPausedForUnlock = false
+        hostConnected = false
         unlockPauseStartedWall = 0L
         WakeState.pausedByUnlock = false
+        WakeState.hostConnected = false
         WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
         demoteForeground()
         KeepAliveOverlay.detach()
@@ -454,21 +482,165 @@ class WakeService : Service() {
     }
 
     private fun reloadCardSession() {
-        pausedForUnlock = false
-        unlockPauseStartedWall = 0L
-        WakeState.pausedByUnlock = false
+        cardPausedForUnlock = false
+        unlockPauseStartedWall = if (hostConnected) System.currentTimeMillis() else 0L
+        WakeState.pausedByUnlock = hostConnected
+        if (hostConnected) WakeState.status = "车辆已解锁，暂停唤醒"
         LynkCardMonitor.releaseHost()
         cardSubscribed = true
         LynkCardMonitor.subscribe(this, cardListener)
+    }
+
+    private fun reloadHostSession() {
+        refreshHostConnectionFromProfiles()
+    }
+
+    private fun onHostConnectionChanged(connected: Boolean) {
+        if (hostConnected == connected) return
+        hostConnected = connected
+        WakeState.hostConnected = connected
+        Log.i(TAG, "host connected=$connected")
+        if (connected) {
+            // 主机蓝牙连接优先于卡片锁态：即使卡片未及时更新为已解锁也暂停唤醒。
+            WakeState.pausedByUnlock = true
+            WakeState.status = "车辆已解锁，暂停唤醒"
+        } else if (cardPausedForUnlock) {
+            // 主机断开后仍以卡片解锁为准，重新开始信号消失计时。
+            unlockPauseStartedWall = System.currentTimeMillis()
+            WakeState.pausedByUnlock = true
+            WakeState.status = "车辆已解锁，暂停唤醒"
+            if (scanning) scheduleSignalLostCheck()
+        } else {
+            unlockPauseStartedWall = 0L
+            WakeState.pausedByUnlock = false
+            handler.removeCallbacks(signalLostCheck)
+            WakeState.status = "车机主机已断开，恢复自动唤醒"
+        }
+    }
+
+    private fun handleHostAclChanged(intent: Intent, connected: Boolean) {
+        if (!WakeState.running) return
+        val host = Prefs.hostAddress(this)
+        if (host.isEmpty()) return
+        val device = deviceFromIntent(intent) ?: return
+        val address = try {
+            device.address
+        } catch (_: SecurityException) {
+            return
+        }
+        val type = try {
+            device.type
+        } catch (_: SecurityException) {
+            return
+        }
+        // 只接受经典/双模主机；纯 LE 设备是数字钥匙，不是车机主机。
+        if (type == BluetoothDevice.DEVICE_TYPE_LE) return
+        if (!address.equals(host, ignoreCase = true)) return
+        onHostConnectionChanged(connected)
+    }
+
+    private fun deviceFromIntent(intent: Intent): BluetoothDevice? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * 启动/重载时查询已选主机是否已通过经典蓝牙 profile 连接。
+     * Android 17 上 BluetoothManager.getConnectedDevices(HEADSET/A2DP) 会报
+     * IllegalArgumentException（Profile not supported），因此改用 profile proxy 查询。
+     */
+    @SuppressLint("MissingPermission")
+    private fun refreshHostConnectionFromProfiles() {
+        val host = Prefs.hostAddress(this)
+        if (host.isEmpty()) {
+            onHostConnectionChanged(false)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        val manager = getSystemService(BluetoothManager::class.java)
+        val adapter = manager?.adapter ?: return
+        val enabled = try {
+            adapter.isEnabled
+        } catch (_: SecurityException) {
+            false
+        }
+        if (!enabled) return
+        queryHostProfile(adapter, BluetoothProfile.HEADSET, host) { matched ->
+            if (matched) {
+                onHostConnectionChanged(true)
+            } else {
+                queryHostProfile(adapter, BluetoothProfile.A2DP, host) { matchedA2dp ->
+                    onHostConnectionChanged(matchedA2dp)
+                }
+            }
+        }
+    }
+
+    private fun queryHostProfile(
+        adapter: BluetoothAdapter,
+        profile: Int,
+        host: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        var finished = false
+        val listener = object : BluetoothProfile.ServiceListener {
+            override fun onServiceConnected(profileType: Int, proxy: BluetoothProfile?) {
+                if (finished) return
+                finished = true
+                var matched = false
+                try {
+                    val devices = proxy?.connectedDevices.orEmpty()
+                    matched = devices.any { device ->
+                        try {
+                            device.address.equals(host, ignoreCase = true)
+                        } catch (_: SecurityException) {
+                            false
+                        }
+                    }
+                    Log.i(TAG, "host profile=$profileType count=${devices.size} matched=$matched")
+                } catch (e: Exception) {
+                    Log.w(TAG, "host profile=$profileType query failed: ${e.javaClass.simpleName}")
+                }
+                try {
+                    adapter.closeProfileProxy(profileType, proxy)
+                } catch (_: Exception) {
+                }
+                onResult(matched)
+            }
+
+            override fun onServiceDisconnected(profileType: Int) {
+                if (finished) return
+                finished = true
+                onResult(false)
+            }
+        }
+        val ok = try {
+            adapter.getProfileProxy(this, listener, profile)
+        } catch (e: Exception) {
+            Log.w(TAG, "host profile=$profile proxy failed: ${e.javaClass.simpleName}")
+            false
+        }
+        if (!ok) {
+            finished = true
+            onResult(false)
+        }
     }
 
     private fun onCardLockState(state: LynkCardMonitor.LockState) {
         WakeState.lockState = state
         when (state) {
             LynkCardMonitor.LockState.UNLOCKED -> {
-                if (!pausedForUnlock) {
-                    pausedForUnlock = true
-                    unlockPauseStartedWall = System.currentTimeMillis()
+                if (!cardPausedForUnlock) {
+                    cardPausedForUnlock = true
+                    if (!hostConnected) unlockPauseStartedWall = System.currentTimeMillis()
                 }
                 WakeState.pausedByUnlock = true
                 WakeState.status = "车辆已解锁，暂停唤醒"
@@ -476,11 +648,16 @@ class WakeService : Service() {
             }
             LynkCardMonitor.LockState.LOCKED -> {
                 val wasPaused = pausedForUnlock
-                pausedForUnlock = false
-                unlockPauseStartedWall = 0L
-                WakeState.pausedByUnlock = false
-                handler.removeCallbacks(signalLostCheck)
-                if (wasPaused) WakeState.status = "车辆已锁定，恢复自动唤醒"
+                cardPausedForUnlock = false
+                if (hostConnected) {
+                    // 主机蓝牙仍连接时保持暂停，优先级高于卡片锁态。
+                    WakeState.pausedByUnlock = true
+                } else {
+                    unlockPauseStartedWall = 0L
+                    WakeState.pausedByUnlock = false
+                    handler.removeCallbacks(signalLostCheck)
+                    if (wasPaused) WakeState.status = "车辆已锁定，恢复自动唤醒"
+                }
             }
             LynkCardMonitor.LockState.UNKNOWN -> Unit
         }
@@ -489,6 +666,7 @@ class WakeService : Service() {
     companion object {
         const val ACTION_STOP = "io.github.zcteo.lynkwake.STOP"
         const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
+        const val ACTION_RELOAD_HOST = "io.github.zcteo.lynkwake.RELOAD_HOST"
         private const val TAG = "LynkWake"
         private const val WAKE_COOLDOWN_MS = 120_000L
         private const val UNLOCK_SIGNAL_LOST_MS = 60_000L

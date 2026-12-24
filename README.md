@@ -25,13 +25,13 @@
 
 ## 使用
 
-首页采用圆角卡片，依次为服务总开关、车辆状态、并排的扫描记录与唤醒记录、保活设置、使用说明。保活选项和详细说明进入各自的二级页面查看，手动唤醒位于「唤醒记录」页面。
+首页采用圆角卡片，依次为服务总开关、数字钥匙、车辆状态、并排的扫描记录与唤醒记录、保活设置、使用说明。保活选项和详细说明进入各自的二级页面查看，手动唤醒位于「唤醒记录」页面。
 
 1. 安装并打开应用，按提示授予必需的“附近设备”权限；拒绝后可重新授权或退出，系统不再弹框时按引导前往设置；
 2. 打开手机蓝牙；
-3. 点击首页「车辆状态」，任选一种方式：
-   - **推荐**：先在领克 App 里连接本车数字钥匙，再回到本应用点“检测已连接车机”。应用会读取 Android GATT 已连接设备，只接受名称匹配 `Lynk&CoVehicle[0-9]+` 的设备；如果检测到多台，会要求只连接本车。
-   - **备选**：靠近车机，点“扫描附近车机”（扫描 10 秒）。扫描结束后在弹出窗口中显示结果（按名称聚合，同一辆车的轮换地址只显示一条），点击设备即可选择。
+3. 点击首页「数字钥匙」，任选一种方式：
+   - **推荐**：先在领克 App 里连接本车数字钥匙，再回到本应用点“检测已连接数字钥匙”。应用会读取 Android GATT 已连接设备，只接受名称匹配 `Lynk&CoVehicle[0-9]+` 的设备；如果检测到多台，会要求只连接本车。
+   - **备选**：靠近车辆，点“扫描附近数字钥匙”（扫描 10 秒，过程中显示倒计时）。扫描到的名称与信号强度直接显示在下方（按名称聚合，同一辆车的轮换地址只显示一条），点击即可选择；10 秒未发现时显示“附近未发现领克数字钥匙”。
    - 注意：经典蓝牙名 `LYNK&CO` 是车机主机，不是数字钥匙；`Lynk&CoVehicle123` 这类才是数字钥匙（多个 MAC 可能是同一辆车的蓝牙地址轮换）。
 4. 打开首页「服务状态」右侧的总开关；
    - 开启后会检查保活设置，提醒未授权、未开启或待确认的项目，可选「前往设置」或「稍后设置」；无障碍保活为可选项，不计入提醒；
@@ -40,8 +40,10 @@
    - OPPO/ColorOS 需要在系统设置的「关联启动」页面把「领克」打开（不是领克 App 内的设置，也不是打开「领克唤醒」），否则领克被强停时会被系统拦截；
 5. （可选）车辆锁态检测：先在手机桌面添加领克官方中型卡片，再进入本应用首页「车辆状态」点击绑定，并在系统弹窗中允许访问领克卡片：
    - 绑定后会在「车辆状态」页面只读展示领克官方卡片（位于绑定/移除按钮之后、说明之前），方便直接查看锁态（不可点击操作）；
+   - 也可在「车辆状态 → 车机主机蓝牙」中，从已配对经典蓝牙里手动选择车机主机（如 `LYNK&CO`，不是数字钥匙 `Lynk&CoVehicle*`）；数字钥匙蓝牙不会出现在列表中；
    - 检测到车辆已解锁时暂停唤醒领克 App，直到卡片显示已锁定，或车机蓝牙信号持续 1 分钟消失后恢复自动唤醒；
-   - 未绑定卡片、未授权或读不到锁态时保持原来的唤醒逻辑；只读卡片状态，不点击、不修改领克卡片。
+   - 手机连接到已选车机主机蓝牙时，优先视为车辆已解锁并暂停唤醒（即使卡片显示已锁定）；主机断开后恢复按卡片锁态判断；
+   - 未绑定卡片且未选主机、未授权或读不到锁态时保持原来的唤醒逻辑；只读卡片状态，不点击、不修改领克卡片。
 6. 在领克 App 内开启“接近解锁 / 远离上锁”，并确认领克 App 的通知/后台权限正常；
 7. 需要停止时，关闭首页服务总开关，或在快捷设置磁贴里关闭。
 8. 后台检测状态会持久化记录：退出或被杀时如果检测正在运行，下次打开会自动恢复；如果当时已停止，或没有该记录，则不会自动启用。
@@ -60,7 +62,7 @@
 
 - [AGENTS.md](AGENTS.md)：给后续 Agent 的项目边界、构建/提交规范、关键结论
 - [交接与车边调试指南](docs/HANDOFF.md)：当前状态、构建环境、车边验证步骤、adb 命令、排障
-- [背景调研与真机证据](docs/BACKGROUND.md)：参考项目 `pocket-car-control` 的车机选择实现、领克 App 4.3.3 Manifest 与启动实验记录
+- [背景调研与真机证据](docs/BACKGROUND.md)：参考项目 [`pocket-car-control`](https://github.com/zjs215/pocket-car-control) 的车机选择实现、领克 App 4.3.3 Manifest 与启动实验记录
 
 ## 关键参数
 
@@ -74,17 +76,26 @@
 
 ## 构建
 
-需要 JDK 17 和 Android SDK（compileSdk 36，build-tools 36）。
+需要 JDK 17 和 Android SDK（compileSdk 36，build-tools 36）。请按本机环境设置 `JAVA_HOME` / `ANDROID_HOME`，或在未提交的 `local.properties` 中设置 `sdk.dir`。
 
-- **Windows（推荐）**：在 PowerShell 中：
+- **Windows（PowerShell）**：
 
 ```powershell
-$env:JAVA_HOME = 'D:\App\jdk-17.0.8'
-$env:ANDROID_HOME = 'D:\App\AndroidSdk'
+$env:JAVA_HOME = '<JDK 17 路径>'
+$env:ANDROID_HOME = '<Android SDK 路径>'
 .\gradlew.bat :app:assembleDebug
+.\gradlew.bat :app:lintDebug
 ```
 
-- **WSL**：`/mnt/d/App/AndroidSdk` 是 Windows 版 SDK（只有 `.exe` 工具），Linux Gradle 不能直接使用；请在 Windows 侧构建，或在 WSL 中另装一套 Linux Android SDK 后执行 `./gradlew :app:assembleDebug`。
+- **macOS / Linux**：
+
+```bash
+export JAVA_HOME='<JDK 17 路径>'
+export ANDROID_HOME='<Android SDK 路径>'
+./gradlew :app:assembleDebug :app:lintDebug
+```
+
+- **WSL**：若 SDK 是 Windows 版（只有 `.exe` 工具）或 JDK 缺少 `javac`，Linux Gradle 不能直接使用；请在 Windows / Android Studio 终端构建，或在 WSL 中另装一套 Linux Android SDK 与 JDK 17。
 
 APK 输出：
 
@@ -92,16 +103,10 @@ APK 输出：
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-安装（Windows adb）：
+安装（使用本机 Android SDK 的 `adb`）：
 
 ```bash
-adb.exe install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-代码检查：
-
-```powershell
-.\gradlew.bat :app:lintDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### debug 签名

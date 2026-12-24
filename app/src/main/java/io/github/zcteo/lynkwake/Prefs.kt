@@ -7,6 +7,8 @@ object Prefs {
     private const val FILE = "lynk_wake_prefs"
     private const val KEY_ADDRESS = "car_address"
     private const val KEY_NAME = "car_name"
+    private const val KEY_HOST_ADDRESS = "host_address"
+    private const val KEY_HOST_NAME = "host_name"
     private const val KEY_MONITORING = "monitoring"
     private const val KEY_PENDING_BLUETOOTH_ACTION_ID = "pending_bluetooth_action_id"
     private const val KEY_LAST_TILE_START_REQUEST_ID = "last_tile_start_request_id"
@@ -33,6 +35,21 @@ object Prefs {
 
     fun setName(context: Context, name: String) {
         prefs(context).edit().putString(KEY_NAME, name.trim()).apply()
+    }
+
+    /** 用户手动选择的车机主机蓝牙（经典/双模设备，如 LYNK&CO，不是数字钥匙）。 */
+    fun hostAddress(context: Context): String =
+        prefs(context).getString(KEY_HOST_ADDRESS, "").orEmpty()
+
+    fun setHostAddress(context: Context, address: String) {
+        prefs(context).edit().putString(KEY_HOST_ADDRESS, address.trim().uppercase()).apply()
+    }
+
+    fun hostName(context: Context): String =
+        prefs(context).getString(KEY_HOST_NAME, "").orEmpty()
+
+    fun setHostName(context: Context, name: String) {
+        prefs(context).edit().putString(KEY_HOST_NAME, name.trim()).apply()
     }
 
     /**

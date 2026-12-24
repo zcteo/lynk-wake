@@ -102,11 +102,12 @@ class DashboardUi(private val context: Context) {
         val card = column().apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(icon(kind, 24), LinearLayout.LayoutParams(dp(24), dp(24)))
-        top.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(text(title, 17f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(8)
+        })
         top.addView(icon(DashboardIcon.NEXT, 18, MUTED))
         card.addView(top)
-        card.addView(text(title, 17f).apply { setPadding(0, dp(6), 0, 0) })
-        val subtitle = text("暂无记录", 13f, MUTED).apply { setPadding(0, dp(2), 0, 0) }
+        val subtitle = text("暂无记录", 13f, MUTED).apply { setPadding(0, dp(6), 0, 0) }
         card.addView(subtitle)
         clickable(card, action = action)
         return Entry(card, subtitle)

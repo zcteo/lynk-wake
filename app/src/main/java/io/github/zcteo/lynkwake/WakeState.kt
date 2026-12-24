@@ -28,6 +28,7 @@ object WakeState {
     @Volatile var lastWakeSuccess: Boolean? = null
     @Volatile var lockState: LynkCardMonitor.LockState = LynkCardMonitor.LockState.UNKNOWN
     @Volatile var pausedByUnlock: Boolean = false
+    @Volatile var hostConnected: Boolean = false
 
     fun load(context: Context) {
         synchronized(this) {
