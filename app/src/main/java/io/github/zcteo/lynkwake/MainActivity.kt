@@ -320,7 +320,7 @@ class MainActivity : Activity() {
         vehicleDetailView = current.subtitle
         ui.add(pageContent, current.view)
 
-        val host = ui.entry("车机蓝牙", "", DashboardIcon.BLUETOOTH) { chooseHostBluetooth() }
+        val host = ui.entry("车机蓝牙", "", DashboardIcon.BLUETOOTH) { showHostPicker() }
         hostDeviceView = host.subtitle
         ui.add(pageContent, host.view)
 
@@ -470,7 +470,7 @@ class MainActivity : Activity() {
 
     private fun maybeRestoreMonitoring() {
         // 只有明确记录为“运行中”才自动恢复；无记录或已停止都不启用
-        if (Prefs.monitoringState(this) != true || WakeState.running) return
+        if (!Prefs.monitoring(this) || WakeState.running) return
         if (!hasPermissions() || noCarSelected()) return
         if (!isBluetoothEnabled()) return
         val now = SystemClock.elapsedRealtime()
@@ -497,11 +497,9 @@ class MainActivity : Activity() {
         KeepAliveOverlay.detach()
         stopService(Intent(this, WakeService::class.java))
         WakeState.running = false
-        WakeState.scanning = false
         WakeState.pausedByUnlock = false
         WakeState.hostConnected = false
         WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
-        WakeState.status = "已停止"
     }
 
     private fun requestStartMonitoring() {
@@ -520,7 +518,6 @@ class MainActivity : Activity() {
         Prefs.setMonitoring(this, true)
         try {
             startService(Intent(this, WakeService::class.java))
-            WakeState.status = "正在启动"
         } catch (e: Exception) {
             Prefs.setMonitoring(this, false)
             toast("启动失败：${e.message ?: e.javaClass.simpleName}")
@@ -807,14 +804,7 @@ class MainActivity : Activity() {
 
     @SuppressLint("MissingPermission")
     private fun detectConnectedCar() {
-        if (!hasPermissions()) {
-            requestBluetoothPermissions(BluetoothAction.DETECT_CONNECTED_CAR)
-            return
-        }
-        if (!isBluetoothEnabled()) {
-            showBluetoothEnableGuide(BluetoothAction.DETECT_CONNECTED_CAR)
-            return
-        }
+        if (!requireBluetooth(BluetoothAction.DETECT_CONNECTED_CAR)) return
         val manager = getSystemService(BluetoothManager::class.java)
         if (manager == null) {
             toast("蓝牙不可用")
@@ -864,14 +854,7 @@ class MainActivity : Activity() {
 
     @SuppressLint("MissingPermission")
     private fun startSelectionScan() {
-        if (!hasPermissions()) {
-            requestBluetoothPermissions(BluetoothAction.SCAN_NEARBY)
-            return
-        }
-        if (!isBluetoothEnabled()) {
-            showBluetoothEnableGuide(BluetoothAction.SCAN_NEARBY)
-            return
-        }
+        if (!requireBluetooth(BluetoothAction.SCAN_NEARBY)) return
         val adapter = adapter()
         if (adapter == null) {
             toast("蓝牙不可用")
@@ -1117,28 +1100,9 @@ class MainActivity : Activity() {
         return "未知"
     }
 
-    private fun chooseHostBluetooth() {
-        if (!hasPermissions()) {
-            requestBluetoothPermissions(BluetoothAction.CHOOSE_HOST)
-            return
-        }
-        if (!isBluetoothEnabled()) {
-            showBluetoothEnableGuide(BluetoothAction.CHOOSE_HOST)
-            return
-        }
-        showHostPicker()
-    }
-
     @SuppressLint("MissingPermission")
     private fun showHostPicker() {
-        if (!hasPermissions()) {
-            requestBluetoothPermissions(BluetoothAction.CHOOSE_HOST)
-            return
-        }
-        if (!isBluetoothEnabled()) {
-            showBluetoothEnableGuide(BluetoothAction.CHOOSE_HOST)
-            return
-        }
+        if (!requireBluetooth(BluetoothAction.CHOOSE_HOST)) return
         val adapter = adapter()
         if (adapter == null) {
             toast("蓝牙不可用")
@@ -1237,7 +1201,7 @@ class MainActivity : Activity() {
     private fun selectHostDevice(name: String, address: String) {
         Prefs.setHostName(this, name)
         Prefs.setHostAddress(this, address)
-        notifyHostChanged()
+        notifyMonitoringService(WakeService.ACTION_RELOAD_HOST)
         toast("已选择主机 $name")
         refreshUi()
     }
@@ -1245,15 +1209,15 @@ class MainActivity : Activity() {
     private fun clearHostDevice() {
         Prefs.setHostName(this, "")
         Prefs.setHostAddress(this, "")
-        notifyHostChanged()
+        notifyMonitoringService(WakeService.ACTION_RELOAD_HOST)
         toast("已取消车机主机")
         refreshUi()
     }
 
-    private fun notifyHostChanged() {
+    private fun notifyMonitoringService(action: String) {
         if (WakeState.running || Prefs.monitoring(this)) {
             try {
-                startService(Intent(this, WakeService::class.java).setAction(WakeService.ACTION_RELOAD_HOST))
+                startService(Intent(this, WakeService::class.java).setAction(action))
             } catch (_: Exception) {
             }
         }
@@ -1286,16 +1250,7 @@ class MainActivity : Activity() {
     private fun finishLynkCardBind(widgetId: Int) {
         if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         LynkCardMonitor.acceptBound(this, widgetId)
-        WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
-        WakeState.pausedByUnlock = false
-        if (WakeState.running || Prefs.monitoring(this)) {
-            try {
-                startService(Intent(this, WakeService::class.java).setAction(WakeService.ACTION_RELOAD_CARD))
-            } catch (_: Exception) {
-            }
-        }
-        toast("已绑定领克官方卡片")
-        if (currentPage == Page.VEHICLE) showPage(Page.VEHICLE) else refreshUi()
+        onCardBindingChanged("已绑定领克官方卡片")
     }
 
     private fun confirmRemoveLynkCard() {
@@ -1309,15 +1264,14 @@ class MainActivity : Activity() {
 
     private fun removeLynkCard() {
         LynkCardMonitor.remove(this)
+        onCardBindingChanged("已移除卡片绑定")
+    }
+
+    private fun onCardBindingChanged(message: String) {
         WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
         WakeState.pausedByUnlock = false
-        if (WakeState.running || Prefs.monitoring(this)) {
-            try {
-                startService(Intent(this, WakeService::class.java).setAction(WakeService.ACTION_RELOAD_CARD))
-            } catch (_: Exception) {
-            }
-        }
-        toast("已移除卡片绑定")
+        notifyMonitoringService(WakeService.ACTION_RELOAD_CARD)
+        toast(message)
         if (currentPage == Page.VEHICLE) showPage(Page.VEHICLE) else refreshUi()
     }
 
@@ -1402,6 +1356,18 @@ class MainActivity : Activity() {
         Manifest.permission.BLUETOOTH_SCAN,
         Manifest.permission.BLUETOOTH_CONNECT
     )
+
+    private fun requireBluetooth(action: BluetoothAction): Boolean {
+        if (!hasPermissions()) {
+            requestBluetoothPermissions(action)
+            return false
+        }
+        if (!isBluetoothEnabled()) {
+            showBluetoothEnableGuide(action)
+            return false
+        }
+        return true
+    }
 
     private fun ensureBluetoothPermissions(): Boolean {
         if (hasPermissions()) {

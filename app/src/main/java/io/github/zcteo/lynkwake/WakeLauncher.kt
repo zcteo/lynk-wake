@@ -66,7 +66,6 @@ object WakeLauncher {
         val result = "$source：${if (success) "成功" else "失败"}"
         WakeState.lastWakeAt = now
         WakeState.lastWakeSuccess = success
-        WakeState.lastWakeResult = result
         WakeState.addWakeLog(context, now, source, success, result, detail)
         onResult?.invoke(success, message)
     }

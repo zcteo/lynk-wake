@@ -33,10 +33,8 @@ class WakeTileService : TileService() {
             KeepAliveOverlay.detach()
             stopService(Intent(this, WakeService::class.java))
             WakeState.running = false
-            WakeState.scanning = false
             WakeState.pausedByUnlock = false
             WakeState.lockState = LynkCardMonitor.LockState.UNKNOWN
-            WakeState.status = "已停止"
         } else {
             // 用户点击时打开页面，由前台 Activity 启动检测，兼容普通 Service 的后台启动限制。
             openApp()

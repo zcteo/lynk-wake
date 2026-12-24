@@ -19,12 +19,9 @@ object WakeState {
     private var initialized = false
 
     @Volatile var running: Boolean = false
-    @Volatile var scanning: Boolean = false
-    @Volatile var status: String = "未启动"
     @Volatile var lastSeenAt: Long = 0L
     @Volatile var lastRssi: Int = 0
     @Volatile var lastWakeAt: Long = 0L
-    @Volatile var lastWakeResult: String = ""
     @Volatile var lastWakeSuccess: Boolean? = null
     @Volatile var lockState: LynkCardMonitor.LockState = LynkCardMonitor.LockState.UNKNOWN
     @Volatile var pausedByUnlock: Boolean = false
@@ -70,7 +67,6 @@ object WakeState {
             wakeLogList.lastOrNull()?.let {
                 if (lastWakeAt == 0L) {
                     lastWakeAt = it.time
-                    lastWakeResult = it.result
                     lastWakeSuccess = it.success
                 }
             }

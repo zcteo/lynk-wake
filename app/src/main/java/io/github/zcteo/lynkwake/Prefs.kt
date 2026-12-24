@@ -52,22 +52,9 @@ object Prefs {
         prefs(context).edit().putString(KEY_HOST_NAME, name.trim()).apply()
     }
 
-    /**
-     * 后台检测状态记录（持久化）：
-     * - true：上次退出/被杀时后台检测处于运行状态；
-     * - false：上次退出/被杀时后台检测已停止；
-     * - null：没有记录（从未开启过），默认按不启用处理。
-     */
-    fun monitoringState(context: Context): Boolean? {
-        val prefs = prefs(context)
-        return if (prefs.contains(KEY_MONITORING)) {
-            prefs.getBoolean(KEY_MONITORING, false)
-        } else {
-            null
-        }
-    }
-
-    fun monitoring(context: Context): Boolean = monitoringState(context) == true
+    /** 只有明确记录为运行中才自动恢复；未记录与已停止均不恢复。 */
+    fun monitoring(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MONITORING, false)
 
     fun setMonitoring(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_MONITORING, enabled).apply()

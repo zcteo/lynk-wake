@@ -65,8 +65,6 @@ object LynkCardMonitor {
     var currentState: LockState = LockState.UNKNOWN
         private set
 
-    fun widgetId(context: Context): Int = Prefs.widgetId(context)
-
     fun providerInfo(context: Context): AppWidgetProviderInfo? {
         val manager = AppWidgetManager.getInstance(context)
         return try {

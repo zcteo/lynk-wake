@@ -60,7 +60,6 @@ class WakeService : Service() {
             if (remaining > 0L) {
                 handler.postDelayed(this, remaining)
             } else {
-                WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
                 syncForegroundState()
                 startScan()
             }
@@ -79,7 +78,6 @@ class WakeService : Service() {
                 cardPausedForUnlock = false
                 unlockPauseStartedWall = 0L
                 WakeState.pausedByUnlock = false
-                WakeState.status = "车机信号消失，恢复自动唤醒"
             } else {
                 handler.postDelayed(this, UNLOCK_SIGNAL_LOST_MS - elapsed)
             }
@@ -101,7 +99,6 @@ class WakeService : Service() {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                         BluetoothAdapter.STATE_ON -> {
-                            WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
                             scheduleScan()
                             refreshHostConnectionFromProfiles()
                         }
@@ -110,7 +107,6 @@ class WakeService : Service() {
                             hostConnected = false
                             WakeState.hostConnected = false
                             WakeState.pausedByUnlock = cardPausedForUnlock
-                            WakeState.status = "蓝牙已关闭"
                         }
                     }
                 }
@@ -146,38 +142,23 @@ class WakeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_RELOAD_CARD) {
+        val action = intent?.action
+        if (action == ACTION_RELOAD_CARD || action == ACTION_RELOAD_HOST) {
             if (WakeState.running) {
-                reloadCardSession()
+                if (action == ACTION_RELOAD_CARD) reloadCardSession() else refreshHostConnectionFromProfiles()
                 return START_STICKY
             }
-            if (Prefs.monitoringState(this) != true) return START_NOT_STICKY
+            if (!Prefs.monitoring(this)) return START_NOT_STICKY
             // 服务已停止但记录仍为运行中：继续走正常启动流程。
         }
-        if (intent?.action == ACTION_RELOAD_HOST) {
-            if (WakeState.running) {
-                reloadHostSession()
-                return START_STICKY
-            }
-            if (Prefs.monitoringState(this) != true) return START_NOT_STICKY
-            // 服务已停止但记录仍为运行中：继续走正常启动流程。
-        }
-        if (intent?.action == ACTION_STOP) {
-            Prefs.setMonitoring(this, false)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
         // 系统（START_STICKY）重建服务时 intent 为 null：只有上次是运行中才自动恢复
-        if (intent == null && Prefs.monitoringState(this) != true) {
-            WakeState.status = "未开启后台检测"
+        if (intent == null && !Prefs.monitoring(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (Prefs.name(this).isEmpty() && Prefs.address(this).isEmpty()) {
             Prefs.setMonitoring(this, false)
-            WakeState.status = "未选择车机"
             stopSelf()
             return START_NOT_STICKY
         }
@@ -187,10 +168,7 @@ class WakeService : Service() {
         startCardSession()
         KeepAliveOverlay.sync(this)
         syncForegroundState()
-        if (!scanning) {
-            WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
-            scheduleScan()
-        }
+        scheduleScan()
         refreshHostConnectionFromProfiles()
         return START_STICKY
     }
@@ -217,14 +195,12 @@ class WakeService : Service() {
             || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
         ) {
             Prefs.setMonitoring(this, false)
-            WakeState.status = "缺少蓝牙权限"
             stopSelf()
             return
         }
         val manager = getSystemService(BluetoothManager::class.java)
         val adapter = manager?.adapter
         if (adapter == null || !adapter.isEnabled) {
-            WakeState.status = "蓝牙未开启"
             return
         }
 
@@ -234,7 +210,6 @@ class WakeService : Service() {
             null
         }
         if (leScanner == null) {
-            WakeState.status = "BLE 扫描不可用，5 秒后重试"
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
             return
         }
@@ -262,8 +237,6 @@ class WakeService : Service() {
                     scanning = false
                     scanner = null
                     scanCallback = null
-                    WakeState.scanning = false
-                    WakeState.status = "扫描失败（$errorCode），5 秒后重试"
                     handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
                 }
             }
@@ -274,12 +247,9 @@ class WakeService : Service() {
             scanner = leScanner
             scanCallback = callback
             scanning = true
-            WakeState.scanning = true
             scanStartedWall = System.currentTimeMillis()
-            WakeState.status = if (pausedForUnlock) "车辆已解锁，暂停唤醒" else "等待车机信号"
             if (pausedForUnlock) scheduleSignalLostCheck()
         } catch (e: Exception) {
-            WakeState.status = "启动扫描失败：${e.message ?: e.javaClass.simpleName}"
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
         }
     }
@@ -307,20 +277,17 @@ class WakeService : Service() {
         WakeState.addSignalLog(this, wallNow, result.rssi)
 
         if (pausedForUnlock) {
-            WakeState.status = "车辆已解锁，暂停唤醒"
             scheduleSignalLostCheck()
             return
         }
 
         if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WAKE_COOLDOWN_MS) {
-            WakeState.status = "已发现车机 ${result.rssi} dBm"
             return
         }
 
         lastWakeElapsed = now
         pauseUntil = now + WAKE_COOLDOWN_MS
         stopScan()
-        WakeState.status = "正在唤醒领克 App"
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
         if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
@@ -336,17 +303,8 @@ class WakeService : Service() {
         val diagnostics = "WakeService：${if (inForeground) "前台服务" else "普通后台服务"}"
         WakeLauncher.wake(this, "自动", diagnostics) { success, _ ->
             if (!WakeState.running) return@wake
-            if (success) {
-                WakeState.status = if (pausedForUnlock) {
-                    "已唤醒领克 App，车辆已解锁，暂停唤醒"
-                } else {
-                    "已唤醒领克 App，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
-                }
-            } else if (retryCount < WAKE_MAX_RETRIES) {
-                WakeState.status = "唤醒失败，${WAKE_RETRY_DELAY_MS / 1000} 秒后重试"
+            if (!success && retryCount < WAKE_MAX_RETRIES) {
                 handler.postDelayed({ wakeOfficialApp(retryCount + 1) }, WAKE_RETRY_DELAY_MS)
-            } else {
-                WakeState.status = "唤醒失败，暂停扫描 ${WAKE_COOLDOWN_MS / 1000} 秒"
             }
         }
     }
@@ -436,7 +394,6 @@ class WakeService : Service() {
         scanner = null
         scanCallback = null
         scanning = false
-        WakeState.scanning = false
         if (oldScanner != null && oldCallback != null) {
             try {
                 oldScanner.stopScan(oldCallback)
@@ -470,8 +427,6 @@ class WakeService : Service() {
             receiverRegistered = false
         }
         WakeState.running = false
-        WakeState.scanning = false
-        WakeState.status = "已停止"
         super.onDestroy()
     }
 
@@ -485,14 +440,9 @@ class WakeService : Service() {
         cardPausedForUnlock = false
         unlockPauseStartedWall = if (hostConnected) System.currentTimeMillis() else 0L
         WakeState.pausedByUnlock = hostConnected
-        if (hostConnected) WakeState.status = "车辆已解锁，暂停唤醒"
         // 绑定/移除已释放旧 Host；订阅时复用界面刚挂载的新视图，避免界面留在旧卡片上。
         cardSubscribed = true
         LynkCardMonitor.subscribe(this, cardListener)
-    }
-
-    private fun reloadHostSession() {
-        refreshHostConnectionFromProfiles()
     }
 
     private fun onHostConnectionChanged(connected: Boolean) {
@@ -503,18 +453,15 @@ class WakeService : Service() {
         if (connected) {
             // 主机蓝牙连接优先于卡片锁态：即使卡片未及时更新为已解锁也暂停唤醒。
             WakeState.pausedByUnlock = true
-            WakeState.status = "车辆已解锁，暂停唤醒"
         } else if (cardPausedForUnlock) {
             // 主机断开后仍以卡片解锁为准，重新开始信号消失计时。
             unlockPauseStartedWall = System.currentTimeMillis()
             WakeState.pausedByUnlock = true
-            WakeState.status = "车辆已解锁，暂停唤醒"
             if (scanning) scheduleSignalLostCheck()
         } else {
             unlockPauseStartedWall = 0L
             WakeState.pausedByUnlock = false
             handler.removeCallbacks(signalLostCheck)
-            WakeState.status = "车机主机已断开，恢复自动唤醒"
         }
     }
 
@@ -643,11 +590,9 @@ class WakeService : Service() {
                     if (!hostConnected) unlockPauseStartedWall = System.currentTimeMillis()
                 }
                 WakeState.pausedByUnlock = true
-                WakeState.status = "车辆已解锁，暂停唤醒"
                 if (scanning) scheduleSignalLostCheck()
             }
             LynkCardMonitor.LockState.LOCKED -> {
-                val wasPaused = pausedForUnlock
                 cardPausedForUnlock = false
                 if (hostConnected) {
                     // 主机蓝牙仍连接时保持暂停，优先级高于卡片锁态。
@@ -656,7 +601,6 @@ class WakeService : Service() {
                     unlockPauseStartedWall = 0L
                     WakeState.pausedByUnlock = false
                     handler.removeCallbacks(signalLostCheck)
-                    if (wasPaused) WakeState.status = "车辆已锁定，恢复自动唤醒"
                 }
             }
             LynkCardMonitor.LockState.UNKNOWN -> Unit
@@ -664,7 +608,6 @@ class WakeService : Service() {
     }
 
     companion object {
-        const val ACTION_STOP = "io.github.zcteo.lynkwake.STOP"
         const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
         const val ACTION_RELOAD_HOST = "io.github.zcteo.lynkwake.RELOAD_HOST"
         private const val TAG = "LynkWake"

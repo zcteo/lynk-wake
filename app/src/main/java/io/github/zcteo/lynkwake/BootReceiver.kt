@@ -10,7 +10,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
         // 只有上次退出/被杀时记录为运行中，才在开机后自动恢复；无记录或已停止不启用
-        if (Prefs.monitoringState(context) != true) return
+        if (!Prefs.monitoring(context)) return
         if (Prefs.name(context).isEmpty() && Prefs.address(context).isEmpty()) return
         if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
                 != PackageManager.PERMISSION_GRANTED ||
