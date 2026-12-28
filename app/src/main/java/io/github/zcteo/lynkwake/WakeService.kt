@@ -12,7 +12,6 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
-import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -38,7 +37,8 @@ class WakeService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var scanner: BluetoothLeScanner? = null
-    private var scanCallback: ScanCallback? = null
+    private var scanPendingIntent: PendingIntent? = null
+    private var scanResultReceiverRegistered = false
     private var scanning = false
     private var pauseUntil = 0L
     private var lastWakeElapsed = Long.MIN_VALUE
@@ -133,9 +133,47 @@ class WakeService : Service() {
         }
     }
 
+    /**
+     * PendingIntent 扫描的结果/错误回调。ColorOS 息屏时会挂起回调式的 BLE 扫描
+     * （即使已提升前台服务），但 PendingIntent 方式的扫描在息屏时仍保持活跃，
+     * 因此扫描改由系统托管，命中后通过该广播回调。
+     */
+    private val scanResultReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_SCAN_RESULT) return
+            val error = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, -1)
+            if (error != -1) {
+                Log.w(TAG, "pending scan error=$error")
+                scanning = false
+                scanner = null
+                scanPendingIntent = null
+                handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
+                return
+            }
+            val results = extractScanResults(intent) ?: return
+            for (result in results) {
+                handler.post { onVehicleSeen(result) }
+            }
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerScanResultReceiver() {
+        val scanResultFilter = IntentFilter(ACTION_SCAN_RESULT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // PendingIntent 由系统蓝牙扫描服务触发，最终按本应用身份投递广播，NOT_EXPORTED 即可接收。
+            registerReceiver(scanResultReceiver, scanResultFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            // Android 13 以下没有导出标志概念，动态注册的接收器默认对同应用/系统可见。
+            registerReceiver(scanResultReceiver, scanResultFilter)
+        }
+        scanResultReceiverRegistered = true
+    }
+
     override fun onCreate() {
         super.onCreate()
         WakeState.load(this)
+        registerScanResultReceiver()
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -241,32 +279,43 @@ class WakeService : Service() {
             .setReportDelay(0L)
             .build()
 
-        val callback = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                handler.post { onVehicleSeen(result) }
-            }
-
-            override fun onScanFailed(errorCode: Int) {
-                handler.post {
-                    scanning = false
-                    scanner = null
-                    scanCallback = null
-                    handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
-                }
-            }
-        }
-
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            0,
+            Intent(ACTION_SCAN_RESULT).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        )
         try {
-            leScanner.startScan(filters, settings, callback)
+            // 进程被杀后系统可能仍保留上一次的 PendingIntent 扫描，先清掉避免重复或残留。
+            leScanner.stopScan(pendingIntent)
+        } catch (_: Exception) {
+        }
+        try {
+            val code = leScanner.startScan(filters, settings, pendingIntent)
+            if (code != 0) {
+                Log.w(TAG, "pending startScan failed code=$code")
+                handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
+                return
+            }
             scanner = leScanner
-            scanCallback = callback
+            scanPendingIntent = pendingIntent
             scanning = true
             scanStartedWall = System.currentTimeMillis()
             if (pausedForUnlock) scheduleSignalLostCheck()
+            Log.i(TAG, "pending scan started")
         } catch (e: Exception) {
+            Log.w(TAG, "pending startScan exception: ${e.javaClass.simpleName}")
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun extractScanResults(intent: Intent): List<ScanResult>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java)
+        } else {
+            intent.getParcelableArrayListExtra<ScanResult>(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
+        }
 
     private fun onVehicleSeen(result: ScanResult) {
         if (!WakeState.running || !scanning) return
@@ -407,13 +456,13 @@ class WakeService : Service() {
     @SuppressLint("MissingPermission")
     private fun stopScan() {
         val oldScanner = scanner
-        val oldCallback = scanCallback
+        val oldPendingIntent = scanPendingIntent
         scanner = null
-        scanCallback = null
+        scanPendingIntent = null
         scanning = false
-        if (oldScanner != null && oldCallback != null) {
+        if (oldScanner != null && oldPendingIntent != null) {
             try {
-                oldScanner.stopScan(oldCallback)
+                oldScanner.stopScan(oldPendingIntent)
             } catch (_: Exception) {
             }
         }
@@ -444,6 +493,13 @@ class WakeService : Service() {
             } catch (_: Exception) {
             }
             receiverRegistered = false
+        }
+        if (scanResultReceiverRegistered) {
+            try {
+                unregisterReceiver(scanResultReceiver)
+            } catch (_: Exception) {
+            }
+            scanResultReceiverRegistered = false
         }
         WakeState.running = false
         super.onDestroy()
@@ -687,6 +743,7 @@ class WakeService : Service() {
     }
 
     companion object {
+        private const val ACTION_SCAN_RESULT = "io.github.zcteo.lynkwake.SCAN_RESULT"
         const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
         const val ACTION_RELOAD_HOST = "io.github.zcteo.lynkwake.RELOAD_HOST"
         private const val TAG = "LynkWake"

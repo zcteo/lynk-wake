@@ -124,6 +124,7 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 ### 6.4 保活与扫描
 
 - `WakeService` 是普通 Service（`START_STICKY`，亮屏无常驻通知）；息屏临时提升为 `connectedDevice` 前台服务（静默通知），亮屏 `stopForeground(STOP_FOREGROUND_REMOVE)` 撤销；提升失败捕获异常退回普通 Service（不保证继续扫描/存活）。
+- BLE 扫描使用 PendingIntent 版 `BluetoothLeScanner.startScan(filters, settings, PendingIntent)`（`SCAN_MODE_BALANCED`，名称/地址过滤），结果与错误由 `WakeService` 动态注册的 `RECEIVER_NOT_EXPORTED` 接收器处理（`EXTRA_LIST_SCAN_RESULT` / `EXTRA_ERROR_CODE`）；`stopScan` 用同一 `PendingIntent`，每次 `startScan` 前先 `stopScan` 清理进程被杀后可能残留的扫描。原因：本机 ColorOS 息屏会挂起回调式 `ScanCallback` 扫描（即使 FGS 已提升），实测 PendingIntent 扫描 + 息屏 FGS 组合息屏 4 分钟 `Suspended` 不增长；空 filter 会被系统拒绝息屏扫描（`Cannot start unfiltered scan in screen-off`），必须保留名称/地址过滤。
 - 息屏后台提升需用户授权「忽略电池优化」；ColorOS 还需在应用详情「耗电管理」设为「完全允许后台行为」。两项独立。本机实测息屏扫描参数会由控制器调整（约 160 ms / 3200 ms），不要把 AOSP 默认值当保证。
 - 后台检测状态记录 `Prefs.monitoring`：只有 `true` 才自动恢复；`BootReceiver` 仅在 `monitoring == true` 且已选车机时启动；`WakeTileService` 切换检测。
 - 1×1 透明悬浮窗 `KeepAliveOverlay`：无障碍 `KeepAliveA11yService` 已连接时优先 `TYPE_ACCESSIBILITY_OVERLAY`，否则 `TYPE_APPLICATION_OVERLAY`（需 `SYSTEM_ALERT_WINDOW`）；`KeepAliveOverlay.sync()` 自动切换；不读屏、不处理无障碍事件。

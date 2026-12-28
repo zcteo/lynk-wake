@@ -72,7 +72,7 @@
 - `WakeService.DEPARTURE_SIGNAL_LOST_MS = 10_000L`：开启「离车补锁」且卡片仍已解锁时，数字钥匙信号从有到无持续 10 秒后先尝试点击官方卡片锁定按钮（`LynkCardMonitor` 等待确认与锁定结果最多 15 秒）；
 - `WakeService.WAKE_RETRY_DELAY_MS = 1_000L` / `WAKE_MAX_RETRIES = 5`：后台自动唤醒失败后等待 1 秒再发起下一次独立唤醒，最多重试 5 次；唤醒成功仍暂停扫描 2 分钟；
 - 每次独立唤醒无论成功或失败都会单独持久化为一条唤醒记录：成功只显示成功；失败记录原因（启动异常、`bindService` 返回/异常、绑定中断或 5 秒探测超时）以及屏幕/锁屏、`WakeService` 前台状态、悬浮窗类型等上下文；
-- 扫描模式：`SCAN_MODE_BALANCED`；车机选择页临时用 `SCAN_MODE_LOW_LATENCY` 扫 10 秒；
+- 后台扫描：PendingIntent 版 `BluetoothLeScanner.startScan(filters, settings, PendingIntent)`（`SCAN_MODE_BALANCED`），结果/错误通过动态注册的 `RECEIVER_NOT_EXPORTED` 广播接收（ColorOS 息屏下回调式扫描会被挂起）；车机选择页临时用 `SCAN_MODE_LOW_LATENCY` 扫 10 秒；
 - 保存车机名称（如 `Lynk&CoVehicle123`）+ 最近地址；后台扫描优先按名称过滤，同时保留地址过滤，以兼容蓝牙地址轮换；
 - 仅扫描广播，不发起 GATT 连接。
 
