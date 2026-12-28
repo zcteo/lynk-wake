@@ -62,3 +62,37 @@ OplusAppStartupManager: isAllowStartFromStartService: prevent start com.lynkco.c
 - 参考项目通过 `HOST_ID`（`pocket-car-control` 用 `0x4c43`，本项目用 `0x4c57`）托管同一个卡片，不修改卡片 RemoteViews；点击动作由 RemoteViews 自带的点击监听器/PendingIntent 完成。`HostedView` 拦截真实触摸只影响手指操作，程序化 `performClick()` 仍会触发官方按钮逻辑。
 
 因此本项目的「离车补锁」复用同一套托管 View：默认 `dispatchTouchEvent` 返回 false 保持只读；仅在开关开启且数字钥匙广播从有到无、卡片仍为已解锁时，手动 layout 后 `performClick` 锁车按钮，并只对上锁标题的确认弹窗点击 `tv_verify`。
+
+## 6. ColorOS 息屏 BLE 扫描限制与验证（2026-12-28）
+
+### 现象
+
+- 12-27 21:10–21:19、12-28 19:08–19:17 息屏走到车旁：App 无扫描记录、未唤醒。
+- `usagestats` 确认时段内息屏，`FOREGROUND_SERVICE_START` 确认息屏时 FGS 已提升成功；但 `dumpsys bluetooth_manager` 显示 App 的扫描在息屏期间被系统挂起：
+  - 09:07–19:44 扫描会话：屏幕亮 4.84h / 灭 5.78h，扫描 `Active 4.88h / Suspended 5.74h`；
+  - `Number of results (ScreenOff/ScreenOn/Total) = 0 / 2 / 2`（仅亮屏时有结果）。
+- 同机只有 GMS（`com.google.uid.shared`，系统特权 `SYSTEM_ALLOW_LISTED`）有 ScreenOff 结果（118 条，`Active 433403ms / Suspend 0`）。
+
+### 尝试过但无效的手段（OPPO PHY110 / Android 17）
+
+| 尝试 | 实测结果 |
+| --- | --- |
+| 息屏 `SCAN_MODE_LOW_LATENCY` | 约 9 秒后仍被挂起（`Active 9435ms / Suspended 138022ms`） |
+| `SCAN_MODE_AMBIENT_DISCOVERY`（raw 3） | 非公开 API，`startScan` 被系统拒绝，无扫描登记 |
+| 息屏 `PARTIAL_WAKE_LOCK` | 约 9 秒后被 ColorOS `OplusProxyWakeLock` 强制释放（`... to FroceReleaseWakeLock list`） |
+| 息屏 `Handler` 定时重启扫描 | 进入 Doze 后 CPU 休眠，定时器不触发 |
+| `PendingIntent` 扫描但无 FGS | 仍被挂起（`Active 60816ms / Suspended 230060ms`） |
+| 只设置「完全允许后台行为」 | release 一直有该设置仍被挂起；同条件 2 分钟 `Suspended +120.5s` |
+| 空 `ScanFilter`（匹配全部） | 系统拒绝息屏扫描：`Cannot start unfiltered scan in screen-off` |
+
+### 有效方案
+
+- **PendingIntent 版 `startScan(filters, settings, PendingIntent)` + 息屏 FGS 提升**：息屏 4 分钟 `Suspended` 不增长（两段 2 分钟 `Active` 分别 +125,413ms / +128,239ms，`Suspended +0`）。
+- 结果投递：临时用匹配全部广播的过滤器验证，11 条结果 → 扫描记录 → 自动唤醒成功（WakeLauncher 成功）。
+- `stopService` 可清理 PendingIntent 扫描；每次 `startScan` 前先 `stopScan(同 PendingIntent)` 可清理进程被杀后系统保留的扫描。
+- 进程被杀后 `OplusAppStartupManager: prevent restart service` 阻止 `START_STICKY` 自动重启（ColorOS 行为，与扫描方式无关）。
+
+### 其它已知问题
+
+- 扫描进行中 RPA 地址变化时只更新 `Prefs.address`，正在运行的 `ScanFilter` 不刷新（依赖名称 filter 兜底）。
+- `dumpsys` 中 `Scan time (Active/Suspend)` 与屏幕亮灭基本一一对应，可用来判断是否发生息屏挂起；`Number of results` 的 `ScreenOff` 计数可作辅助。

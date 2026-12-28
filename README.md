@@ -75,6 +75,7 @@
 - 后台扫描：PendingIntent 版 `BluetoothLeScanner.startScan(filters, settings, PendingIntent)`（`SCAN_MODE_BALANCED`），结果/错误通过动态注册的 `RECEIVER_NOT_EXPORTED` 广播接收（ColorOS 息屏下回调式扫描会被挂起）；车机选择页临时用 `SCAN_MODE_LOW_LATENCY` 扫 10 秒；
 - 保存车机名称（如 `Lynk&CoVehicle123`）+ 最近地址；后台扫描优先按名称过滤，同时保留地址过滤，以兼容蓝牙地址轮换；
 - 仅扫描广播，不发起 GATT 连接。
+- 运行日志：`AppLog` 同时写 logcat 和 `/sdcard/Android/data/<包名>/files/lynkwake.log`（超过 512 KB 轮转 `.1`），可用 `adb shell cat` / `adb pull` 查看。
 
 ## 构建
 

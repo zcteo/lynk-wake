@@ -60,6 +60,21 @@ object LynkCardMonitor {
     private var uiAttached = false
     private var pendingLock: PendingLock? = null
 
+    private fun logI(message: String) {
+        val context = synchronized(lock) { appContext }
+        if (context != null) AppLog.i(context, message) else Log.i(TAG, message)
+    }
+
+    private fun logW(message: String) {
+        val context = synchronized(lock) { appContext }
+        if (context != null) AppLog.w(context, message) else Log.w(TAG, message)
+    }
+
+    private fun logW(message: String, throwable: Throwable) {
+        val context = synchronized(lock) { appContext }
+        if (context != null) AppLog.w(context, message, throwable) else Log.w(TAG, message, throwable)
+    }
+
     enum class LockState { UNKNOWN, LOCKED, UNLOCKED }
 
     enum class LockRequestResult { LOCKED, FAILED, TIMEOUT }
@@ -216,7 +231,7 @@ object LynkCardMonitor {
                 callback(LockRequestResult.FAILED, "无法点击卡片锁定按钮")
                 return@post
             }
-            Log.i(TAG, "clicked card lock button")
+            logI("clicked card lock button")
             pendingLock = PendingLock(
                 callback = callback,
                 deadlineElapsedMs = SystemClock.elapsedRealtime() + LOCK_REQUEST_TIMEOUT_MS
@@ -240,7 +255,7 @@ object LynkCardMonitor {
         if (confirmation != null && !attempt.confirmClicked) {
             if (!matchesLockConfirmation(confirmation.title)) {
                 performTargetClick(confirmation.cancel)
-                Log.w(TAG, "unexpected card confirmation: ${confirmation.title}")
+                logW("unexpected card confirmation: ${confirmation.title}")
                 finishLockRequest(LockRequestResult.FAILED, "官方确认标题不匹配：${confirmation.title}")
                 return
             }
@@ -249,7 +264,7 @@ object LynkCardMonitor {
                 return
             }
             attempt.confirmClicked = true
-            Log.i(TAG, "clicked card lock confirmation")
+            logI("clicked card lock confirmation")
         }
         val state = try {
             parseLockState(view, context)
@@ -272,7 +287,7 @@ object LynkCardMonitor {
         mainHandler.removeCallbacks(lockPoll)
         val attempt = pendingLock ?: return
         pendingLock = null
-        Log.i(TAG, "lock request result=$result detail=$detail")
+        logI("lock request result=$result detail=$detail")
         try {
             attempt.callback(result, detail)
         } catch (_: Exception) {
@@ -307,7 +322,7 @@ object LynkCardMonitor {
     private fun performTargetClick(view: View): Boolean = try {
         view.performClick()
     } catch (e: Exception) {
-        Log.w(TAG, "card click failed", e)
+        logW("card click failed", e)
         false
     }
 
@@ -480,7 +495,7 @@ object LynkCardMonitor {
     private fun dispatchState(state: LockState) {
         val changed = currentState != state
         currentState = state
-        if (changed) Log.i(TAG, "card lock state -> $state")
+        if (changed) logI("card lock state -> $state")
         for (listener in listeners) {
             try {
                 listener(state)

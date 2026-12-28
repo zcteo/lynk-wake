@@ -27,7 +27,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.util.Log
 
 /**
  * Minimal background detector: watches the selected car name/address over BLE and wakes
@@ -55,6 +54,10 @@ class WakeService : Service() {
     // 解锁暂停后至少见到过一次数字钥匙广播，才会把后续“信号消失”视为离车。
     private var pausedSignalSeen = false
     private var departureLockInFlight = false
+
+    private fun logI(message: String) = AppLog.i(this, message)
+    private fun logW(message: String) = AppLog.w(this, message)
+    private fun logW(message: String, throwable: Throwable) = AppLog.w(this, message, throwable)
 
     private val resumeScan = object : Runnable {
         override fun run() {
@@ -111,10 +114,12 @@ class WakeService : Service() {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
                         BluetoothAdapter.STATE_ON -> {
+                            logI("bluetooth on")
                             scheduleScan()
                             refreshHostConnectionFromProfiles()
                         }
                         BluetoothAdapter.STATE_OFF -> {
+                            logI("bluetooth off")
                             stopScan()
                             hostConnected = false
                             pausedSignalSeen = false
@@ -125,6 +130,7 @@ class WakeService : Service() {
                     }
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> {
+                    logI(if (intent.action == Intent.ACTION_SCREEN_ON) "screen on" else "screen off")
                     syncForegroundState()
                 }
                 BluetoothDevice.ACTION_ACL_CONNECTED -> handleHostAclChanged(intent, true)
@@ -143,7 +149,7 @@ class WakeService : Service() {
             if (intent?.action != ACTION_SCAN_RESULT) return
             val error = intent.getIntExtra(BluetoothLeScanner.EXTRA_ERROR_CODE, -1)
             if (error != -1) {
-                Log.w(TAG, "pending scan error=$error")
+                logW("scan error=$error")
                 scanning = false
                 scanner = null
                 scanPendingIntent = null
@@ -195,6 +201,7 @@ class WakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        logI("service command action=${action ?: "null"}")
         if (action == ACTION_RELOAD_CARD || action == ACTION_RELOAD_HOST) {
             if (WakeState.running) {
                 if (action == ACTION_RELOAD_CARD) reloadCardSession() else refreshHostConnectionFromProfiles()
@@ -205,11 +212,13 @@ class WakeService : Service() {
         }
         // 系统（START_STICKY）重建服务时 intent 为 null：只有上次是运行中才自动恢复
         if (intent == null && !Prefs.monitoring(this)) {
+            logI("service stop: monitoring not set")
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (Prefs.name(this).isEmpty() && Prefs.address(this).isEmpty()) {
+            logI("service stop: no car selected")
             Prefs.setMonitoring(this, false)
             stopSelf()
             return START_NOT_STICKY
@@ -217,6 +226,7 @@ class WakeService : Service() {
 
         Prefs.setMonitoring(this, true)
         WakeState.running = true
+        logI("service started")
         startCardSession()
         KeepAliveOverlay.sync(this)
         syncForegroundState()
@@ -293,7 +303,7 @@ class WakeService : Service() {
         try {
             val code = leScanner.startScan(filters, settings, pendingIntent)
             if (code != 0) {
-                Log.w(TAG, "pending startScan failed code=$code")
+                logW("scan start failed code=$code")
                 handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
                 return
             }
@@ -302,9 +312,9 @@ class WakeService : Service() {
             scanning = true
             scanStartedWall = System.currentTimeMillis()
             if (pausedForUnlock) scheduleSignalLostCheck()
-            Log.i(TAG, "pending scan started")
+            logI("scan started")
         } catch (e: Exception) {
-            Log.w(TAG, "pending startScan exception: ${e.javaClass.simpleName}")
+            logW("scan start exception: ${e.javaClass.simpleName}")
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
         }
     }
@@ -351,6 +361,7 @@ class WakeService : Service() {
 
         lastWakeElapsed = now
         pauseUntil = now + WAKE_COOLDOWN_MS
+        logI("wake triggered rssi=${result.rssi}")
         stopScan()
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
@@ -370,6 +381,7 @@ class WakeService : Service() {
         WakeLauncher.wake(this, getString(R.string.wake_source_auto), diagnostics) { success, _ ->
             if (!WakeState.running) return@wake
             if (!success && retryCount < WAKE_MAX_RETRIES) {
+                logW("wake failed, retry ${retryCount + 1}")
                 handler.postDelayed({ wakeOfficialApp(retryCount + 1) }, WAKE_RETRY_DELAY_MS)
             }
         }
@@ -405,9 +417,10 @@ class WakeService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             )
             inForeground = true
+            logI("FGS promoted")
         } catch (e: Exception) {
             // 后台启动 FGS 受限（Android 12+/15+ 或厂商拦截）时退回普通 Service 继续扫描
-            Log.w(TAG, "息屏前台服务提升失败，继续后台扫描", e)
+            logW("息屏前台服务提升失败，继续后台扫描", e)
         }
     }
 
@@ -418,6 +431,7 @@ class WakeService : Service() {
         } catch (_: Exception) {
         }
         inForeground = false
+        logI("FGS demoted")
     }
 
     private fun ensureForegroundChannel() {
@@ -455,6 +469,7 @@ class WakeService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun stopScan() {
+        if (scanning) logI("scan stopped")
         val oldScanner = scanner
         val oldPendingIntent = scanPendingIntent
         scanner = null
@@ -471,6 +486,7 @@ class WakeService : Service() {
     }
 
     override fun onDestroy() {
+        logI("service destroy")
         if (cardSubscribed) {
             LynkCardMonitor.unsubscribe(cardListener)
             cardSubscribed = false
@@ -526,7 +542,7 @@ class WakeService : Service() {
         if (hostConnected == connected) return
         hostConnected = connected
         WakeState.hostConnected = connected
-        Log.i(TAG, "host connected=$connected")
+        logI("host connected=$connected")
         if (connected) {
             // 主机蓝牙连接优先于卡片锁态：即使卡片未及时更新为已解锁也暂停唤醒。
             handler.removeCallbacks(signalLostCheck)
@@ -631,9 +647,9 @@ class WakeService : Service() {
                             false
                         }
                     }
-                    Log.i(TAG, "host profile=$profileType count=${devices.size} matched=$matched")
+                    logI("host profile=$profileType count=${devices.size} matched=$matched")
                 } catch (e: Exception) {
-                    Log.w(TAG, "host profile=$profileType query failed: ${e.javaClass.simpleName}")
+                    logW("host profile=$profileType query failed: ${e.javaClass.simpleName}")
                 }
                 try {
                     adapter.closeProfileProxy(profileType, proxy)
@@ -651,7 +667,7 @@ class WakeService : Service() {
         val ok = try {
             adapter.getProfileProxy(this, listener, profile)
         } catch (e: Exception) {
-            Log.w(TAG, "host profile=$profile proxy failed: ${e.javaClass.simpleName}")
+            logW("host profile=$profile proxy failed: ${e.javaClass.simpleName}")
             false
         }
         if (!ok) {
@@ -668,11 +684,12 @@ class WakeService : Service() {
         if (departureLockInFlight) return
         val shouldLock = departureLockEligible()
         if (!shouldLock) {
+            logI("unlock pause cleared: signal lost")
             clearUnlockPause()
             return
         }
         departureLockInFlight = true
-        Log.i(TAG, "departure lock: signal lost while unlocked, clicking card lock")
+        logI("departure lock: signal lost while unlocked, clicking card lock")
         LynkCardMonitor.requestLock(this) { result, detail ->
             handler.post {
                 departureLockInFlight = false
@@ -697,7 +714,7 @@ class WakeService : Service() {
                     resultText,
                     detailText
                 )
-                Log.i(TAG, "departure lock result=$result detail=$detail")
+                logI("departure lock result=$result detail=$detail")
                 if (!success && cardPausedForUnlock) {
                     // 一次补锁失败后恢复原唤醒逻辑，避免卡片停在已解锁时一直暂停。
                     clearUnlockPause()

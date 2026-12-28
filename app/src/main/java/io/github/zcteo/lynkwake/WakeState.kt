@@ -84,6 +84,7 @@ object WakeState {
                 signalLogList.joinToString("\n") { "${it.time}|${it.rssi}" }
             )
         }
+        AppLog.i(appContext, "signal rssi=$rssi")
     }
 
     fun signalLogs(): List<SignalLog> = synchronized(this) { signalLogList.toList() }
@@ -108,6 +109,8 @@ object WakeState {
                 }
             )
         }
+        val extra = detail.takeIf { it.isNotBlank() }?.let { " detail=${sanitize(it)}" }.orEmpty()
+        AppLog.i(appContext, "wake source=${sanitize(source)} success=$success result=${sanitize(result)}$extra")
     }
 
     fun wakeLogs(): List<WakeLog> = synchronized(this) { wakeLogList.toList() }

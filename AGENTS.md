@@ -140,6 +140,13 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 - **界面**：首页依次为服务状态、数字钥匙、车辆状态、扫描记录/唤醒记录、保活设置、使用说明。服务状态三态：`未开启 / 运行中 / 暂停中`；数字钥匙副标题：已选名称或 `未选择`；车辆状态与车辆状态页「当前状态」五态：`蓝牙已连接，已解锁`（主机已连接且卡片解锁）/`蓝牙已连接`（主机已连接）/`已解锁`（仅卡片解锁）/`已锁定`（卡片锁定且主机未连接）/`未知`（其余，含未选主机且未加卡片）。
 - 「数字钥匙」页：当前数字钥匙、检测已连接数字钥匙、扫描附近数字钥匙；「车辆状态」页：当前状态、车机蓝牙、离车补锁开关（仅绑定卡片后显示）、绑定/移除卡片、卡片预览、极短「说明」卡片。完整说明在「使用说明」（如何识别数字钥匙位于工作原理之前；车辆状态章节对齐界面文案）。数字钥匙文案用「数字钥匙」，「车机主机」仅指经典蓝牙主机。
 
+### 6.6 运行日志
+
+- `AppLog`：同时写 logcat（TAG `LynkWake`）和外部应用私有目录的滚动文件 `lynkwake.log`（`getExternalFilesDir(null)`，取不到时回退 `filesDir`），路径 `/sdcard/Android/data/<包名>/files/lynkwake.log`；超过 512 KB 轮转一份 `.1`（覆盖旧 `.1`）。
+- 记录内容：服务启动/停止、屏幕亮灭、FGS 提升/撤销（及失败）、蓝牙开关、扫描开始/停止/失败、收到广播（`signal rssi=`）、触发唤醒、唤醒记录（`wake ...`）、主机蓝牙连接与 profile 查询、卡片锁态变化与离车补锁动作等。
+- 查看：`adb shell cat /sdcard/Android/data/<包名>/files/lynkwake.log`，或 `adb pull`；debug 包可用 `run-as` 读取。
+- 日志文件同样不得写入设备地址、VIN 等敏感信息。
+
 ## 7. 代码结构
 
 | 文件 | 职责 |
@@ -154,6 +161,7 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 | `BootReceiver.kt` / `WakeTileService.kt` | 开机恢复（仅 `monitoring == true`）/ 快捷设置磁贴 |
 | `Prefs.kt` | `car_name`、`car_address`、`host_name`、`host_address`、`monitoring`、`widget_id`、`departure_lock`、`exclude_from_recents`、保活确认/磁贴/日志 |
 | `WakeState.kt` | 运行/暂停/主机连接状态、最近信号与唤醒结果、最近 100 条日志持久化 |
+| `AppLog.kt` | 运行日志同时写 logcat 与 `lynkwake.log` 文件（512 KB 轮转 `.1`） |
 | `.github/workflows/release.yml` | tag 触发自动发布 |
 
 ## 8. 常用 adb 验证命令
@@ -167,6 +175,7 @@ ADB='<Android SDK 路径>/platform-tools/adb'
 "$ADB" shell 'dumpsys activity services com.lynkco.customer' | grep -E 'MiuiService|DigitalKeyBgService|isForeground'
 "$ADB" logcat -d -v time | grep -iE 'LynkWake|LynkCard|BluetoothLeScanner|SysBleScan|MiuiService|DigitalKeyBgService|OplusAppStartupManager' | tail -80
 "$ADB" shell dumpsys bluetooth_manager | grep -iE 'Lynk|CoVehicle' | head -40
+"$ADB" shell cat /sdcard/Android/data/io.github.zcteo.lynkwake/files/lynkwake.log | tail -100
 ```
 
 ## 9. 安全与隐私
