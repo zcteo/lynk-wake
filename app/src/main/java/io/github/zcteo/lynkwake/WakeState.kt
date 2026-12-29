@@ -14,6 +14,7 @@ object WakeState {
     )
 
     private const val MAX_LOGS = 100
+    const val WAKE_COOLDOWN_MS = 120_000L
     private val signalLogList = ArrayDeque<SignalLog>()
     private val wakeLogList = ArrayDeque<WakeLog>()
     private var initialized = false

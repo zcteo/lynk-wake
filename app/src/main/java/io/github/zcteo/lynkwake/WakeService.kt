@@ -72,6 +72,14 @@ class WakeService : Service() {
         }
     }
 
+    private val scanRefresh = object : Runnable {
+        override fun run() {
+            if (!WakeState.running || !scanning) return
+            logI("scan refresh")
+            refreshScan()
+        }
+    }
+
     private val signalLostCheck = object : Runnable {
         override fun run() {
             if (!WakeState.running || !pausedForUnlock || !scanning) return
@@ -202,6 +210,10 @@ class WakeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         logI("service command action=${action ?: "null"}")
+        if (action == ACTION_COMPANION_SEEN) {
+            if (WakeState.running) onCompanionSeen()
+            return START_STICKY
+        }
         if (action == ACTION_RELOAD_CARD || action == ACTION_RELOAD_HOST) {
             if (WakeState.running) {
                 if (action == ACTION_RELOAD_CARD) reloadCardSession() else refreshHostConnectionFromProfiles()
@@ -232,6 +244,7 @@ class WakeService : Service() {
         syncForegroundState()
         scheduleScan()
         refreshHostConnectionFromProfiles()
+        KeyCompanionManager.ensureObserving(this)
         return START_STICKY
     }
 
@@ -285,7 +298,7 @@ class WakeService : Service() {
         }
         if (filters.isEmpty()) return
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setReportDelay(0L)
             .build()
 
@@ -312,10 +325,38 @@ class WakeService : Service() {
             scanning = true
             scanStartedWall = System.currentTimeMillis()
             if (pausedForUnlock) scheduleSignalLostCheck()
+            handler.removeCallbacks(scanRefresh)
+            handler.postDelayed(scanRefresh, SCAN_REFRESH_MS)
             logI("scan started")
         } catch (e: Exception) {
             logW("scan start exception: ${e.javaClass.simpleName}")
             handler.postDelayed({ if (WakeState.running) scheduleScan() }, 5_000L)
+        }
+    }
+
+    /**
+     * 周期重启扫描：长时间不重启会被系统标记 scan timeout 并强制降级（dumpsys 的 Forced），
+     * 重启可重置超时并顺带刷新 RPA 地址过滤，且不改变信号消失检测的基准时间。
+     */
+    @SuppressLint("MissingPermission")
+    private fun refreshScan() {
+        val keepStartedWall = scanStartedWall
+        val oldScanner = scanner
+        val oldPendingIntent = scanPendingIntent
+        scanner = null
+        scanPendingIntent = null
+        scanning = false
+        if (oldScanner != null && oldPendingIntent != null) {
+            try {
+                oldScanner.stopScan(oldPendingIntent)
+            } catch (_: Exception) {
+            }
+        }
+        handler.removeCallbacks(scanRefresh)
+        startScan()
+        if (scanning) {
+            if (keepStartedWall > 0L) scanStartedWall = keepStartedWall
+            if (pausedForUnlock) scheduleSignalLostCheck()
         }
     }
 
@@ -355,20 +396,55 @@ class WakeService : Service() {
             return
         }
 
-        if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WAKE_COOLDOWN_MS) {
+        if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WakeState.WAKE_COOLDOWN_MS) {
+            return
+        }
+        if (WakeState.lastWakeAt > 0L && wallNow - WakeState.lastWakeAt < WakeState.WAKE_COOLDOWN_MS) {
             return
         }
 
         lastWakeElapsed = now
-        pauseUntil = now + WAKE_COOLDOWN_MS
+        pauseUntil = now + WakeState.WAKE_COOLDOWN_MS
         logI("wake triggered rssi=${result.rssi}")
         stopScan()
         handler.removeCallbacks(resumeScan)
-        handler.postDelayed(resumeScan, WAKE_COOLDOWN_MS)
+        handler.postDelayed(resumeScan, WakeState.WAKE_COOLDOWN_MS)
         if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
             cardPausedForUnlock = true
             pausedSignalSeen = false
             unlockPauseStartedWall = System.currentTimeMillis()
+            WakeState.pausedByUnlock = pausedForUnlock
+        }
+        wakeOfficialApp(0)
+    }
+
+    /** CompanionDeviceManager 报设备出现：与扫描命中走同一套暂停/冷却/唤醒逻辑。 */
+    private fun onCompanionSeen() {
+        if (!WakeState.running) return
+        val wallNow = System.currentTimeMillis()
+        WakeState.lastSeenAt = wallNow
+        if (pausedForUnlock) {
+            pausedSignalSeen = true
+            if (scanning) scheduleSignalLostCheck()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WakeState.WAKE_COOLDOWN_MS) {
+            return
+        }
+        if (WakeState.lastWakeAt > 0L && wallNow - WakeState.lastWakeAt < WakeState.WAKE_COOLDOWN_MS) {
+            return
+        }
+        lastWakeElapsed = now
+        pauseUntil = now + WakeState.WAKE_COOLDOWN_MS
+        logI("wake triggered by companion")
+        stopScan()
+        handler.removeCallbacks(resumeScan)
+        handler.postDelayed(resumeScan, WakeState.WAKE_COOLDOWN_MS)
+        if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
+            cardPausedForUnlock = true
+            pausedSignalSeen = false
+            unlockPauseStartedWall = wallNow
             WakeState.pausedByUnlock = pausedForUnlock
         }
         wakeOfficialApp(0)
@@ -482,6 +558,7 @@ class WakeService : Service() {
             }
         }
         handler.removeCallbacks(resumeScan)
+        handler.removeCallbacks(scanRefresh)
         handler.removeCallbacks(signalLostCheck)
     }
 
@@ -763,8 +840,9 @@ class WakeService : Service() {
         private const val ACTION_SCAN_RESULT = "io.github.zcteo.lynkwake.SCAN_RESULT"
         const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
         const val ACTION_RELOAD_HOST = "io.github.zcteo.lynkwake.RELOAD_HOST"
+        const val ACTION_COMPANION_SEEN = "io.github.zcteo.lynkwake.COMPANION_SEEN"
         private const val TAG = "LynkWake"
-        private const val WAKE_COOLDOWN_MS = 120_000L
+        private const val SCAN_REFRESH_MS = 3 * 60 * 1000L
         private const val UNLOCK_SIGNAL_LOST_MS = 60_000L
         private const val DEPARTURE_SIGNAL_LOST_MS = 10_000L
         private const val WAKE_RETRY_DELAY_MS = 1_000L

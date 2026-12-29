@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var ui: DashboardUi
     private lateinit var pageContent: ViewGroup
     private lateinit var addressView: TextView
+    private lateinit var companionView: TextView
     private lateinit var keySummaryView: TextView
     private lateinit var vehicleStatusView: TextView
     private lateinit var vehicleDetailView: TextView
@@ -89,7 +90,7 @@ class MainActivity : Activity() {
     } else null
 
     private enum class Page { HOME, KEY, VEHICLE, SIGNAL_LOGS, WAKE_LOGS, KEEP_ALIVE, HELP }
-    private enum class BluetoothAction { START_MONITORING, DETECT_CONNECTED_CAR, SCAN_NEARBY, CHOOSE_HOST }
+    private enum class BluetoothAction { START_MONITORING, DETECT_CONNECTED_CAR, SCAN_NEARBY, CHOOSE_HOST, CHOOSE_COMPANION }
     private var pendingBluetoothAction: BluetoothAction? = null
     private var pendingBluetoothActionId: String? = null
     private var waitingForBluetoothSettings = false
@@ -268,6 +269,7 @@ class MainActivity : Activity() {
 
     private fun bindKeyPage() {
         addressView = entry(R.id.selected_key_entry).subtitle
+        companionView = entry(R.id.companion_key_entry) { handleCompanionKey() }.subtitle
         entry(R.id.detect_key_entry) { detectConnectedCar() }
         scanButton = entry(R.id.scan_key_entry) {
             if (selectionScanning) {
@@ -363,6 +365,7 @@ class MainActivity : Activity() {
         if (WakeState.running || Prefs.monitoring(this)) {
             KeepAliveOverlay.sync(this)
         }
+        KeyCompanionManager.ensureObserving(this)
         updateKeepAliveUi()
     }
 
@@ -916,6 +919,7 @@ class MainActivity : Activity() {
             }
             Page.KEY -> {
                 addressView.text = selectedCarLabel()
+                companionView.text = companionSummaryText()
                 updateScanButtonText()
                 updateScanResultsView()
             }
@@ -933,6 +937,53 @@ class MainActivity : Activity() {
             Page.SIGNAL_LOGS, Page.WAKE_LOGS -> refreshLogPage()
             Page.KEEP_ALIVE -> Unit
             Page.HELP -> Unit
+        }
+    }
+
+    private fun companionSummaryText(): String {
+        if (!KeyCompanionManager.isSupported(this)) return getString(R.string.companion_unsupported)
+        return if (KeyCompanionManager.isAssociated(this)) {
+            getString(R.string.companion_associated, KeyCompanionManager.associatedName(this))
+        } else {
+            getString(R.string.companion_unassociated)
+        }
+    }
+
+    private fun handleCompanionKey() {
+        if (!KeyCompanionManager.isSupported(this)) {
+            ui.showDialog(
+                title = getString(R.string.title_companion_key),
+                message = getString(R.string.companion_unsupported),
+                positive = DialogAction(getString(R.string.action_ok))
+            )
+            return
+        }
+        if (KeyCompanionManager.isAssociated(this)) {
+            ui.showDialog(
+                title = getString(R.string.companion_remove_title),
+                message = getString(R.string.companion_remove_body),
+                positive = DialogAction(getString(R.string.companion_remove_confirm)) {
+                    KeyCompanionManager.disassociate(this)
+                    toast(getString(R.string.companion_removed))
+                    refreshUi()
+                },
+                negative = DialogAction(getString(R.string.action_cancel))
+            )
+            return
+        }
+        if (!requireBluetooth(BluetoothAction.CHOOSE_COMPANION)) return
+        ui.showDialog(
+            title = getString(R.string.companion_add_title),
+            message = getString(R.string.companion_add_body),
+            positive = DialogAction(getString(R.string.companion_add_confirm)) { startCompanionAssociate() },
+            negative = DialogAction(getString(R.string.action_cancel))
+        )
+    }
+
+    private fun startCompanionAssociate() {
+        if (!requireBluetooth(BluetoothAction.CHOOSE_COMPANION)) return
+        if (!KeyCompanionManager.associate(this, KeyCompanionManager.REQUEST_ASSOCIATE_COMPANION)) {
+            toast(getString(R.string.companion_associate_unavailable))
         }
     }
 
@@ -1142,6 +1193,11 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == KeyCompanionManager.REQUEST_ASSOCIATE_COMPANION) {
+            KeyCompanionManager.onActivityResult(this, resultCode, data)
+            refreshUi()
+            return
+        }
         if (requestCode != REQUEST_BIND_WIDGET) return
         val id = pendingWidgetBindId
         pendingWidgetBindId = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -1300,6 +1356,7 @@ class MainActivity : Activity() {
             BluetoothAction.DETECT_CONNECTED_CAR -> detectConnectedCar()
             BluetoothAction.SCAN_NEARBY -> if (currentPage == Page.KEY) startSelectionScan()
             BluetoothAction.CHOOSE_HOST -> if (currentPage == Page.VEHICLE) showHostPicker()
+            BluetoothAction.CHOOSE_COMPANION -> if (currentPage == Page.KEY) startCompanionAssociate()
             null -> Unit
         }
     }

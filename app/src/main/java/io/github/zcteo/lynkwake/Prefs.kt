@@ -20,6 +20,8 @@ object Prefs {
     private const val KEY_WAKE_LOGS = "wake_logs"
     private const val KEY_WIDGET_ID = "widget_id"
     private const val KEY_DEPARTURE_LOCK = "departure_lock"
+    private const val KEY_COMPANION_ASSOCIATION_ID = "companion_association_id"
+    private const val KEY_COMPANION_ADDRESS = "companion_address"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -128,6 +130,28 @@ object Prefs {
 
     fun setDepartureLock(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_DEPARTURE_LOCK, enabled).apply()
+    }
+
+    /** 系统 CompanionDeviceManager 关联 id；-1 表示未关联。 */
+    fun companionAssociationId(context: Context): Int =
+        prefs(context).getInt(KEY_COMPANION_ASSOCIATION_ID, -1)
+
+    fun setCompanionAssociationId(context: Context, id: Int) {
+        prefs(context).edit().putInt(KEY_COMPANION_ASSOCIATION_ID, id).apply()
+    }
+
+    fun companionAddress(context: Context): String =
+        prefs(context).getString(KEY_COMPANION_ADDRESS, "").orEmpty()
+
+    fun setCompanionAddress(context: Context, address: String) {
+        prefs(context).edit().putString(KEY_COMPANION_ADDRESS, address.trim().uppercase()).apply()
+    }
+
+    fun clearCompanion(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_COMPANION_ASSOCIATION_ID)
+            .remove(KEY_COMPANION_ADDRESS)
+            .apply()
     }
 
     fun wakeLogsRaw(context: Context): String =

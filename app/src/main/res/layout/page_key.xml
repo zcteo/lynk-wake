@@ -10,6 +10,13 @@
         app:entryIcon="@drawable/ic_car"
         app:entryArrow="false"/>
     <io.github.zcteo.lynkwake.DashboardEntry
+        android:id="@+id/companion_key_entry"
+        style="@style/EntryCard"
+        app:entryTitle="@string/title_companion_key"
+        app:entryIcon="@drawable/ic_car"
+        app:entryArrow="true"
+        app:entrySummary="@string/companion_unassociated"/>
+    <io.github.zcteo.lynkwake.DashboardEntry
         android:id="@+id/detect_key_entry"
         style="@style/EntryCard"
         app:entryTitle="@string/title_detect_key"

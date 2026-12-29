@@ -19,6 +19,7 @@ class BootReceiver : BroadcastReceiver() {
         ) {
             return
         }
+        KeyCompanionManager.ensureObserving(context)
         try {
             context.startService(Intent(context, WakeService::class.java))
         } catch (_: Exception) {
