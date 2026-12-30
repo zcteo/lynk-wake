@@ -92,6 +92,7 @@ jobs:
             echo "::error::Missing release signing secrets (RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD)"
             exit 1
           fi
+          chmod +x gradlew
           ./gradlew :app:lintRelease :app:assembleRelease --no-daemon
 
       - name: Verify APK signature
