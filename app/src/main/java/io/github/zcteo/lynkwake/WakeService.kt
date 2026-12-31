@@ -48,6 +48,7 @@ class WakeService : Service() {
     // 主机蓝牙连接与卡片解锁任一成立时暂停唤醒，其中主机连接优先级更高。
     private var cardPausedForUnlock = false
     private var hostConnected = false
+    private var hostStatusKnown = false
     private val pausedForUnlock: Boolean get() = hostConnected || cardPausedForUnlock
     private var scanStartedWall = 0L
     private var unlockPauseStartedWall = 0L
@@ -82,39 +83,97 @@ class WakeService : Service() {
 
     private val signalLostCheck = object : Runnable {
         override fun run() {
-            if (!WakeState.running || !pausedForUnlock || !scanning) return
+            if (!WakeState.running || !pausedForUnlock) return
             // 主机蓝牙已连接时视为已解锁，不因 BLE 信号消失恢复唤醒。
             if (hostConnected) return
+            if (!hostStatusKnown) return
+            if (departureLockEligible()) {
+                val now = System.currentTimeMillis()
+                val deadline = departureLostDeadline()
+                if (deadline == null) {
+                    // 严格模式：系统关联已建立时等待其 disappeared，不再只凭 BLE 超时补锁。
+                    return
+                }
+                if (now >= deadline) {
+                    onUnlockSignalLost()
+                } else {
+                    handler.postDelayed(this, deadline - now)
+                }
+                return
+            }
+            if (!scanning) return
             val now = System.currentTimeMillis()
-            val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
+            val last = maxOf(WakeState.lastSeenAt, WakeState.companionSeenAt, scanStartedWall, unlockPauseStartedWall)
             val elapsed = now - last
-            val threshold = signalLostThresholdMs()
-            if (elapsed >= threshold) {
+            if (elapsed >= UNLOCK_SIGNAL_LOST_MS) {
                 onUnlockSignalLost()
             } else {
-                handler.postDelayed(this, threshold - elapsed)
+                handler.postDelayed(this, UNLOCK_SIGNAL_LOST_MS - elapsed)
             }
         }
     }
 
     private fun scheduleSignalLostCheck() {
-        if (hostConnected || !pausedForUnlock || !scanning) return
-        val now = System.currentTimeMillis()
-        val last = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
-        val remaining = (signalLostThresholdMs() - (now - last)).coerceAtLeast(0L)
+        if (hostConnected || !pausedForUnlock || !hostStatusKnown) return
         handler.removeCallbacks(signalLostCheck)
+        if (departureLockEligible()) {
+            val deadline = departureLostDeadline() ?: return
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+            handler.postDelayed(signalLostCheck, remaining)
+            return
+        }
+        if (!scanning) return
+        val now = System.currentTimeMillis()
+        val last = maxOf(WakeState.lastSeenAt, WakeState.companionSeenAt, scanStartedWall, unlockPauseStartedWall)
+        val remaining = (UNLOCK_SIGNAL_LOST_MS - (now - last)).coerceAtLeast(0L)
         handler.postDelayed(signalLostCheck, remaining)
     }
-
-    /** 开启离车补锁并具备全部条件时 10 秒触发；否则保持原有 60 秒暂停恢复节奏。 */
-    private fun signalLostThresholdMs(): Long =
-        if (departureLockEligible()) DEPARTURE_SIGNAL_LOST_MS else UNLOCK_SIGNAL_LOST_MS
 
     private fun departureLockEligible(): Boolean =
         Prefs.departureLock(this) &&
             pausedSignalSeen &&
             !departureLockInFlight &&
+            hostStatusKnown &&
+            !hostConnected &&
             LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED
+
+    /**
+     * 离车补锁严格模式：
+     * - 系统关联已建立且观察正常：必须收到其 BLE disappeared 事件，并在之后 10 秒内没有任何出现信号；
+     * - 系统关联未建立/观察不可用：退回应用 BLE 扫描 10 秒无广播的原有判定。
+     * 返回 null 表示暂时没有消失证据，等待系统关联消失事件或后续出现事件。
+     */
+    private fun departureLostDeadline(): Long? {
+        if (!departureLockEligible()) return null
+        val presenceAt = maxOf(WakeState.lastSeenAt, WakeState.companionSeenAt)
+        if (KeyCompanionManager.isObserving(this)) {
+            val lostAt = WakeState.companionLostAt
+            if (lostAt <= presenceAt || lostAt <= 0L) return null
+            val now = System.currentTimeMillis()
+            if (now - lostAt > COMPANION_LOST_FRESH_MS) {
+                logI("departure lock ignored: stale companion lost event")
+                return null
+            }
+            return maxOf(presenceAt, lostAt) + DEPARTURE_SIGNAL_LOST_MS
+        }
+        if (!scanning) return null
+        val base = maxOf(WakeState.lastSeenAt, scanStartedWall, unlockPauseStartedWall)
+        return base + DEPARTURE_SIGNAL_LOST_MS
+    }
+
+    /** 进入解锁暂停时，若系统关联最后状态仍是在场，或刚消失不久，继承“已见过信号”。 */
+    private fun inheritCompanionEvidence() {
+        if (!KeyCompanionManager.isAssociated(this)) return
+        val now = System.currentTimeMillis()
+        val present = WakeState.companionPresent()
+        val lostAt = WakeState.companionLostAt
+        val recentLost = WakeState.companionSeenAt > 0L && lostAt > WakeState.companionSeenAt &&
+            lostAt > 0L && now - lostAt <= COMPANION_LOST_FRESH_MS
+        if (present || recentLost) {
+            pausedSignalSeen = true
+            logI("departure lock: inherited companion evidence present=$present recentLost=$recentLost")
+        }
+    }
 
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -211,8 +270,23 @@ class WakeService : Service() {
         val action = intent?.action
         logI("service command action=${action ?: "null"}")
         if (action == ACTION_COMPANION_SEEN) {
-            if (WakeState.running) onCompanionSeen()
+            if (WakeState.running) onCompanionSeen() else logI("companion seen ignored: service not running")
             return START_STICKY
+        }
+        if (action == ACTION_COMPANION_CHANGED) {
+            if (!WakeState.running) return START_NOT_STICKY
+            scheduleSignalLostCheck()
+            return START_STICKY
+        }
+        if (action == ACTION_COMPANION_LOST) {
+            if (WakeState.running) {
+                onCompanionLost()
+                return START_STICKY
+            }
+            if (!Prefs.monitoring(this) || !Prefs.departureLock(this)) {
+                logI("companion lost ignored: monitoring/departure lock off")
+                return START_NOT_STICKY
+            }
         }
         if (action == ACTION_RELOAD_CARD || action == ACTION_RELOAD_HOST) {
             if (WakeState.running) {
@@ -239,12 +313,13 @@ class WakeService : Service() {
         Prefs.setMonitoring(this, true)
         WakeState.running = true
         logI("service started")
+        KeyCompanionManager.ensureObserving(this)
         startCardSession()
         KeepAliveOverlay.sync(this)
         syncForegroundState()
         scheduleScan()
         refreshHostConnectionFromProfiles()
-        KeyCompanionManager.ensureObserving(this)
+        if (action == ACTION_COMPANION_LOST) onCompanionLost()
         return START_STICKY
     }
 
@@ -269,6 +344,7 @@ class WakeService : Service() {
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED
             || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
         ) {
+            logW("scan start skipped: missing bluetooth permission")
             Prefs.setMonitoring(this, false)
             stopSelf()
             return
@@ -276,6 +352,7 @@ class WakeService : Service() {
         val manager = getSystemService(BluetoothManager::class.java)
         val adapter = manager?.adapter
         if (adapter == null || !adapter.isEnabled) {
+            logI("scan start skipped: bluetooth off")
             return
         }
 
@@ -397,15 +474,17 @@ class WakeService : Service() {
         }
 
         if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WakeState.WAKE_COOLDOWN_MS) {
+            logI("scan wake skipped: cooldown")
             return
         }
         if (WakeState.lastWakeAt > 0L && wallNow - WakeState.lastWakeAt < WakeState.WAKE_COOLDOWN_MS) {
+            logI("scan wake skipped: cooldown")
             return
         }
 
         lastWakeElapsed = now
         pauseUntil = now + WakeState.WAKE_COOLDOWN_MS
-        logI("wake triggered rssi=${result.rssi}")
+        logI("wake triggered source=scan rssi=${result.rssi}")
         stopScan()
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WakeState.WAKE_COOLDOWN_MS)
@@ -414,30 +493,34 @@ class WakeService : Service() {
             pausedSignalSeen = false
             unlockPauseStartedWall = System.currentTimeMillis()
             WakeState.pausedByUnlock = pausedForUnlock
+            inheritCompanionEvidence()
+            scheduleSignalLostCheck()
         }
-        wakeOfficialApp(0)
+        wakeOfficialApp(0, R.string.wake_source_auto_scan)
     }
 
     /** CompanionDeviceManager 报设备出现：与扫描命中走同一套暂停/冷却/唤醒逻辑。 */
     private fun onCompanionSeen() {
         if (!WakeState.running) return
         val wallNow = System.currentTimeMillis()
-        WakeState.lastSeenAt = wallNow
         if (pausedForUnlock) {
             pausedSignalSeen = true
-            if (scanning) scheduleSignalLostCheck()
+            logI("companion seen while paused")
+            scheduleSignalLostCheck()
             return
         }
         val now = SystemClock.elapsedRealtime()
         if (lastWakeElapsed != Long.MIN_VALUE && now - lastWakeElapsed < WakeState.WAKE_COOLDOWN_MS) {
+            logI("companion wake skipped: cooldown")
             return
         }
         if (WakeState.lastWakeAt > 0L && wallNow - WakeState.lastWakeAt < WakeState.WAKE_COOLDOWN_MS) {
+            logI("companion wake skipped: cooldown")
             return
         }
         lastWakeElapsed = now
         pauseUntil = now + WakeState.WAKE_COOLDOWN_MS
-        logI("wake triggered by companion")
+        logI("wake triggered source=companion")
         stopScan()
         handler.removeCallbacks(resumeScan)
         handler.postDelayed(resumeScan, WakeState.WAKE_COOLDOWN_MS)
@@ -446,19 +529,28 @@ class WakeService : Service() {
             pausedSignalSeen = false
             unlockPauseStartedWall = wallNow
             WakeState.pausedByUnlock = pausedForUnlock
+            inheritCompanionEvidence()
+            scheduleSignalLostCheck()
         }
-        wakeOfficialApp(0)
+        wakeOfficialApp(0, R.string.wake_source_companion)
     }
 
-    private fun wakeOfficialApp(retryCount: Int) {
+    private fun onCompanionLost() {
+        if (!WakeState.running) return
+        logI("companion disappeared handling paused=$pausedForUnlock scanning=$scanning")
+        if (!pausedForUnlock) return
+        scheduleSignalLostCheck()
+    }
+
+    private fun wakeOfficialApp(retryCount: Int, sourceRes: Int) {
         if (!WakeState.running) return
         val diagnostics = getString(R.string.wake_service_diagnostic,
             getString(if (inForeground) R.string.service_foreground else R.string.service_background))
-        WakeLauncher.wake(this, getString(R.string.wake_source_auto), diagnostics) { success, _ ->
+        WakeLauncher.wake(this, getString(sourceRes), diagnostics) { success, _ ->
             if (!WakeState.running) return@wake
             if (!success && retryCount < WAKE_MAX_RETRIES) {
-                logW("wake failed, retry ${retryCount + 1}")
-                handler.postDelayed({ wakeOfficialApp(retryCount + 1) }, WAKE_RETRY_DELAY_MS)
+                logW("wake failed source=${getString(sourceRes)} retry ${retryCount + 1}")
+                handler.postDelayed({ wakeOfficialApp(retryCount + 1, sourceRes) }, WAKE_RETRY_DELAY_MS)
             }
         }
     }
@@ -559,7 +651,7 @@ class WakeService : Service() {
         }
         handler.removeCallbacks(resumeScan)
         handler.removeCallbacks(scanRefresh)
-        handler.removeCallbacks(signalLostCheck)
+        // 不在这里移除 signalLostCheck：系统关联消失后的离车补锁计时不能因扫描停止而丢失。
     }
 
     override fun onDestroy() {
@@ -570,6 +662,7 @@ class WakeService : Service() {
         }
         cardPausedForUnlock = false
         hostConnected = false
+        hostStatusKnown = false
         pausedSignalSeen = false
         departureLockInFlight = false
         unlockPauseStartedWall = 0L
@@ -616,7 +709,11 @@ class WakeService : Service() {
     }
 
     private fun onHostConnectionChanged(connected: Boolean) {
-        if (hostConnected == connected) return
+        hostStatusKnown = true
+        if (hostConnected == connected) {
+            if (cardPausedForUnlock) scheduleSignalLostCheck()
+            return
+        }
         hostConnected = connected
         WakeState.hostConnected = connected
         logI("host connected=$connected")
@@ -628,7 +725,8 @@ class WakeService : Service() {
             // 主机断开后仍以卡片解锁为准，重新开始信号消失计时。
             unlockPauseStartedWall = System.currentTimeMillis()
             WakeState.pausedByUnlock = true
-            if (scanning) scheduleSignalLostCheck()
+            inheritCompanionEvidence()
+            scheduleSignalLostCheck()
         } else {
             pausedSignalSeen = false
             unlockPauseStartedWall = 0L
@@ -682,16 +780,26 @@ class WakeService : Service() {
             return
         }
         if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            hostStatusKnown = false
+            logW("host query skipped: no BLUETOOTH_CONNECT permission")
             return
         }
         val manager = getSystemService(BluetoothManager::class.java)
-        val adapter = manager?.adapter ?: return
+        val adapter = manager?.adapter
+        if (adapter == null) {
+            hostStatusKnown = false
+            logW("host query skipped: no bluetooth adapter")
+            return
+        }
         val enabled = try {
             adapter.isEnabled
         } catch (_: SecurityException) {
             false
         }
-        if (!enabled) return
+        if (!enabled) {
+            onHostConnectionChanged(false)
+            return
+        }
         queryHostProfile(adapter, BluetoothProfile.HEADSET, host) { matched ->
             if (matched) {
                 onHostConnectionChanged(true)
@@ -759,30 +867,42 @@ class WakeService : Service() {
      */
     private fun onUnlockSignalLost() {
         if (departureLockInFlight) return
-        val shouldLock = departureLockEligible()
+        val now = System.currentTimeMillis()
+        val deadline = departureLostDeadline()
+        val shouldLock = departureLockEligible() && deadline != null && now >= deadline
         if (!shouldLock) {
             logI("unlock pause cleared: signal lost")
             clearUnlockPause()
             return
         }
+        val fromCompanion = KeyCompanionManager.isObserving(this)
+        val sourceRes = if (fromCompanion) {
+            R.string.wake_source_departure_lock_companion
+        } else {
+            R.string.wake_source_departure_lock_scan
+        }
+        val sourceDetail = getString(
+            if (fromCompanion) R.string.signal_source_companion else R.string.signal_source_scan
+        )
         departureLockInFlight = true
-        logI("departure lock: signal lost while unlocked, clicking card lock")
+        logI("departure lock: signal lost while unlocked source=${if (fromCompanion) "companion" else "scan"}, clicking card lock")
         LynkCardMonitor.requestLock(this) { result, detail ->
             handler.post {
                 departureLockInFlight = false
                 if (!WakeState.running) return@post
                 val success = result == LynkCardMonitor.LockRequestResult.LOCKED
-                val source = getString(R.string.wake_source_departure_lock)
+                val source = getString(sourceRes)
                 val resultText = getString(
                     R.string.wake_result,
                     source,
                     getString(if (success) R.string.result_success else R.string.result_failure)
                 )
-                val detailText = if (success) {
+                val baseDetail = if (success) {
                     getString(R.string.departure_lock_success_detail)
                 } else {
                     detail
                 }
+                val detailText = if (baseDetail.isBlank()) sourceDetail else "$baseDetail；$sourceDetail"
                 WakeState.addWakeLog(
                     this@WakeService,
                     System.currentTimeMillis(),
@@ -791,7 +911,7 @@ class WakeService : Service() {
                     resultText,
                     detailText
                 )
-                logI("departure lock result=$result detail=$detail")
+                logI("departure lock result=$result source=${if (fromCompanion) "companion" else "scan"} detail=$detail")
                 if (!success && cardPausedForUnlock) {
                     // 一次补锁失败后恢复原唤醒逻辑，避免卡片停在已解锁时一直暂停。
                     clearUnlockPause()
@@ -816,9 +936,11 @@ class WakeService : Service() {
                     cardPausedForUnlock = true
                     pausedSignalSeen = false
                     if (!hostConnected) unlockPauseStartedWall = System.currentTimeMillis()
+                    inheritCompanionEvidence()
+                    logI("card unlocked: pause wake pausedSignalSeen=$pausedSignalSeen")
                 }
                 WakeState.pausedByUnlock = true
-                if (scanning) scheduleSignalLostCheck()
+                scheduleSignalLostCheck()
             }
             LynkCardMonitor.LockState.LOCKED -> {
                 cardPausedForUnlock = false
@@ -841,10 +963,13 @@ class WakeService : Service() {
         const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
         const val ACTION_RELOAD_HOST = "io.github.zcteo.lynkwake.RELOAD_HOST"
         const val ACTION_COMPANION_SEEN = "io.github.zcteo.lynkwake.COMPANION_SEEN"
+        const val ACTION_COMPANION_LOST = "io.github.zcteo.lynkwake.COMPANION_LOST"
+        const val ACTION_COMPANION_CHANGED = "io.github.zcteo.lynkwake.COMPANION_CHANGED"
         private const val TAG = "LynkWake"
         private const val SCAN_REFRESH_MS = 3 * 60 * 1000L
         private const val UNLOCK_SIGNAL_LOST_MS = 60_000L
         private const val DEPARTURE_SIGNAL_LOST_MS = 10_000L
+        private const val COMPANION_LOST_FRESH_MS = 120_000L
         private const val WAKE_RETRY_DELAY_MS = 1_000L
         private const val WAKE_MAX_RETRIES = 5
         private const val FOREGROUND_NOTIFICATION_ID = 1001

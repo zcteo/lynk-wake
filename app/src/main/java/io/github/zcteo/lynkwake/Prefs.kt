@@ -22,6 +22,9 @@ object Prefs {
     private const val KEY_DEPARTURE_LOCK = "departure_lock"
     private const val KEY_COMPANION_ASSOCIATION_ID = "companion_association_id"
     private const val KEY_COMPANION_ADDRESS = "companion_address"
+    private const val KEY_COMPANION_NAME = "companion_name"
+    private const val KEY_COMPANION_LAST_SEEN_AT = "companion_last_seen_at"
+    private const val KEY_COMPANION_LAST_LOST_AT = "companion_last_lost_at"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -147,10 +150,36 @@ object Prefs {
         prefs(context).edit().putString(KEY_COMPANION_ADDRESS, address.trim().uppercase()).apply()
     }
 
+    fun companionName(context: Context): String =
+        prefs(context).getString(KEY_COMPANION_NAME, "").orEmpty()
+
+    fun setCompanionName(context: Context, name: String) {
+        prefs(context).edit().putString(KEY_COMPANION_NAME, name.trim()).apply()
+    }
+
+    /** 系统关联回调 appeared 的时间；与 companionLastLostAt 比较可判断最后一次事件是否“在场”。 */
+    fun companionLastSeenAt(context: Context): Long =
+        prefs(context).getLong(KEY_COMPANION_LAST_SEEN_AT, 0L)
+
+    fun setCompanionLastSeenAt(context: Context, time: Long) {
+        prefs(context).edit().putLong(KEY_COMPANION_LAST_SEEN_AT, time).apply()
+    }
+
+    /** 系统关联回调 disappeared 的时间；只记录 BLE 消失，不把 BT 断开当离车依据。 */
+    fun companionLastLostAt(context: Context): Long =
+        prefs(context).getLong(KEY_COMPANION_LAST_LOST_AT, 0L)
+
+    fun setCompanionLastLostAt(context: Context, time: Long) {
+        prefs(context).edit().putLong(KEY_COMPANION_LAST_LOST_AT, time).apply()
+    }
+
     fun clearCompanion(context: Context) {
         prefs(context).edit()
             .remove(KEY_COMPANION_ASSOCIATION_ID)
             .remove(KEY_COMPANION_ADDRESS)
+            .remove(KEY_COMPANION_NAME)
+            .remove(KEY_COMPANION_LAST_SEEN_AT)
+            .remove(KEY_COMPANION_LAST_LOST_AT)
             .apply()
     }
 

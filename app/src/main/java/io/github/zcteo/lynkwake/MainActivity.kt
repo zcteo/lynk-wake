@@ -722,10 +722,7 @@ class MainActivity : Activity() {
             0 -> toast(getString(R.string.connected_key_not_found))
             1 -> {
                 val entry = matches.entries.first()
-                Prefs.setName(this, entry.key)
-                Prefs.setAddress(this, entry.value)
-                toast(getString(R.string.key_selected, entry.key))
-                refreshUi()
+                selectKey(entry.key, entry.value)
             }
             else -> toast(getString(R.string.multiple_connected_keys, matches.keys.joinToString(getString(R.string.list_separator))))
         }
@@ -851,12 +848,22 @@ class MainActivity : Activity() {
     }
 
     private fun selectDevice(name: String, address: String) {
-        Prefs.setName(this, name)
-        Prefs.setAddress(this, address)
         scanEmptyNotice = false
         stopSelectionScan()
+        selectKey(name, address)
+    }
+
+    /** 选择第一项当前数字钥匙后，若系统支持则自动发起系统关联。 */
+    private fun selectKey(name: String, address: String) {
+        Prefs.setName(this, name)
+        Prefs.setAddress(this, address)
+        AppLog.i(this, "selected digital key updated")
+        if (KeyCompanionManager.isAssociated(this) && !KeyCompanionManager.isAssociatedWithSelected(this)) {
+            KeyCompanionManager.disassociate(this)
+        }
         toast(getString(R.string.key_selected, name))
         refreshUi()
+        KeyCompanionManager.autoAssociateIfSupported(this)
     }
 
     @SuppressLint("MissingPermission")
@@ -942,8 +949,9 @@ class MainActivity : Activity() {
 
     private fun companionSummaryText(): String {
         if (!KeyCompanionManager.isSupported(this)) return getString(R.string.companion_unsupported)
-        return if (KeyCompanionManager.isAssociated(this)) {
-            getString(R.string.companion_associated, KeyCompanionManager.associatedName(this))
+        if (noCarSelected()) return getString(R.string.companion_no_key)
+        return if (KeyCompanionManager.isAssociatedWithSelected(this)) {
+            getString(R.string.companion_associated, selectedCarLabel())
         } else {
             getString(R.string.companion_unassociated)
         }
@@ -958,7 +966,11 @@ class MainActivity : Activity() {
             )
             return
         }
-        if (KeyCompanionManager.isAssociated(this)) {
+        if (noCarSelected()) {
+            toast(getString(R.string.companion_select_key_first))
+            return
+        }
+        if (KeyCompanionManager.isAssociatedWithSelected(this)) {
             ui.showDialog(
                 title = getString(R.string.companion_remove_title),
                 message = getString(R.string.companion_remove_body),
@@ -981,8 +993,12 @@ class MainActivity : Activity() {
     }
 
     private fun startCompanionAssociate() {
+        if (noCarSelected()) {
+            toast(getString(R.string.companion_select_key_first))
+            return
+        }
         if (!requireBluetooth(BluetoothAction.CHOOSE_COMPANION)) return
-        if (!KeyCompanionManager.associate(this, KeyCompanionManager.REQUEST_ASSOCIATE_COMPANION)) {
+        if (!KeyCompanionManager.associateSelected(this, KeyCompanionManager.REQUEST_ASSOCIATE_COMPANION)) {
             toast(getString(R.string.companion_associate_unavailable))
         }
     }
@@ -1228,7 +1244,7 @@ class MainActivity : Activity() {
             val departureSource = getString(R.string.wake_source_departure_lock)
             WakeState.wakeLogs().asReversed().forEach { log ->
                 val result = if (log.success) getString(R.string.result_success) else getString(R.string.result_failure)
-                val isDepartureLock = log.source == departureSource
+                val isDepartureLock = log.source.startsWith(departureSource)
                 val time = format.format(Date(log.time))
                 val summary = if (isDepartureLock) {
                     getString(R.string.departure_lock_log_summary, time, log.source)

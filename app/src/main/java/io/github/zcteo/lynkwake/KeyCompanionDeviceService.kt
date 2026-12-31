@@ -12,27 +12,28 @@ import android.companion.DevicePresenceEvent
 @SuppressLint("NewApi")
 class KeyCompanionDeviceService : CompanionDeviceService() {
     override fun onDeviceAppeared(address: String) {
-        KeyCompanionManager.handleAppeared(this)
+        KeyCompanionManager.handleAppeared(this, "callback")
     }
 
     override fun onDeviceDisappeared(address: String) {
-        KeyCompanionManager.handleDisappeared(this)
+        KeyCompanionManager.handleDisappeared(this, "callback")
     }
 
     override fun onDeviceAppeared(associationInfo: AssociationInfo) {
-        KeyCompanionManager.handleAppeared(this)
+        KeyCompanionManager.handleAppeared(this, "callback-association")
     }
 
     override fun onDeviceDisappeared(associationInfo: AssociationInfo) {
-        KeyCompanionManager.handleDisappeared(this)
+        KeyCompanionManager.handleDisappeared(this, "callback-association")
     }
 
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
         when (event.event) {
-            DevicePresenceEvent.EVENT_BLE_APPEARED,
-            DevicePresenceEvent.EVENT_BT_CONNECTED -> KeyCompanionManager.handleAppeared(this)
-            DevicePresenceEvent.EVENT_BLE_DISAPPEARED,
-            DevicePresenceEvent.EVENT_BT_DISCONNECTED -> KeyCompanionManager.handleDisappeared(this)
+            DevicePresenceEvent.EVENT_BLE_APPEARED -> KeyCompanionManager.handleAppeared(this, "ble")
+            DevicePresenceEvent.EVENT_BLE_DISAPPEARED -> KeyCompanionManager.handleDisappeared(this, "ble")
+            DevicePresenceEvent.EVENT_BT_CONNECTED -> KeyCompanionManager.handleAppeared(this, "bt-connected")
+            // 经典/双模连接断开不等于数字钥匙离开，不能触发离车补锁。
+            DevicePresenceEvent.EVENT_BT_DISCONNECTED -> KeyCompanionManager.handleBtDisconnected(this)
         }
     }
 }

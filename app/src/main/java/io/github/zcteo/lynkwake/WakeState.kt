@@ -20,8 +20,11 @@ object WakeState {
     private var initialized = false
 
     @Volatile var running: Boolean = false
+    // 仅记录应用自身 BLE 扫描收到的信号；系统关联事件使用 companionSeenAt/companionLostAt。
     @Volatile var lastSeenAt: Long = 0L
     @Volatile var lastRssi: Int = 0
+    @Volatile var companionSeenAt: Long = 0L
+    @Volatile var companionLostAt: Long = 0L
     @Volatile var lastWakeAt: Long = 0L
     @Volatile var lastWakeSuccess: Boolean? = null
     @Volatile var lockState: LynkCardMonitor.LockState = LynkCardMonitor.LockState.UNKNOWN
@@ -65,6 +68,8 @@ object WakeState {
                     lastRssi = it.rssi
                 }
             }
+            if (companionSeenAt == 0L) companionSeenAt = Prefs.companionLastSeenAt(appContext)
+            if (companionLostAt == 0L) companionLostAt = Prefs.companionLastLostAt(appContext)
             wakeLogList.lastOrNull()?.let {
                 if (lastWakeAt == 0L) {
                     lastWakeAt = it.time
@@ -89,6 +94,27 @@ object WakeState {
     }
 
     fun signalLogs(): List<SignalLog> = synchronized(this) { signalLogList.toList() }
+
+    /** 系统关联 appeared：单独记录，不污染首页的 BLE 信号时间与 RSSI。 */
+    fun recordCompanionSeen(context: Context, time: Long) {
+        load(context)
+        companionSeenAt = time
+        Prefs.setCompanionLastSeenAt(context.applicationContext, time)
+    }
+
+    /** 系统关联 BLE disappeared：只在真正消失时更新，BT 断开不会调用这里。 */
+    fun recordCompanionLost(context: Context, time: Long) {
+        load(context)
+        companionLostAt = time
+        Prefs.setCompanionLastLostAt(context.applicationContext, time)
+    }
+
+    fun companionPresent(): Boolean = companionSeenAt > companionLostAt && companionSeenAt > 0L
+
+    fun clearCompanionState() {
+        companionSeenAt = 0L
+        companionLostAt = 0L
+    }
 
     fun addWakeLog(
         context: Context,
