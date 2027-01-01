@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var ui: DashboardUi
     private lateinit var pageContent: ViewGroup
     private lateinit var addressView: TextView
+    private lateinit var companionEntry: DashboardEntry
     private lateinit var companionView: TextView
     private lateinit var keySummaryView: TextView
     private lateinit var vehicleStatusView: TextView
@@ -269,7 +270,8 @@ class MainActivity : Activity() {
 
     private fun bindKeyPage() {
         addressView = entry(R.id.selected_key_entry).subtitle
-        companionView = entry(R.id.companion_key_entry) { handleCompanionKey() }.subtitle
+        companionEntry = entry(R.id.companion_key_entry) { handleCompanionKey() }
+        companionView = companionEntry.subtitle
         entry(R.id.detect_key_entry) { detectConnectedCar() }
         scanButton = entry(R.id.scan_key_entry) {
             if (selectionScanning) {
@@ -853,7 +855,7 @@ class MainActivity : Activity() {
         selectKey(name, address)
     }
 
-    /** 选择第一项当前数字钥匙后，若系统支持则自动发起系统关联。 */
+    /** 选择第一项当前数字钥匙；系统关联只允许手动点击第二项发起。 */
     private fun selectKey(name: String, address: String) {
         Prefs.setName(this, name)
         Prefs.setAddress(this, address)
@@ -863,7 +865,6 @@ class MainActivity : Activity() {
         }
         toast(getString(R.string.key_selected, name))
         refreshUi()
-        KeyCompanionManager.autoAssociateIfSupported(this)
     }
 
     @SuppressLint("MissingPermission")
@@ -926,6 +927,7 @@ class MainActivity : Activity() {
             }
             Page.KEY -> {
                 addressView.text = selectedCarLabel()
+                updateCompanionEntryState()
                 companionView.text = companionSummaryText()
                 updateScanButtonText()
                 updateScanResultsView()
@@ -947,27 +949,41 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hasSelectedKeyName(): Boolean = Prefs.name(this).trim().isNotEmpty()
+
+    private fun updateCompanionEntryState() {
+        if (!::companionEntry.isInitialized) return
+        val enabled = hasSelectedKeyName()
+        companionEntry.isEnabled = enabled
+        companionEntry.isClickable = enabled
+        companionEntry.isFocusable = enabled
+        companionEntry.alpha = if (enabled) 1f else 0.45f
+        companionEntry.showArrow(enabled)
+    }
+
     private fun companionSummaryText(): String {
         if (!KeyCompanionManager.isSupported(this)) return getString(R.string.companion_unsupported)
-        if (noCarSelected()) return getString(R.string.companion_no_key)
-        return if (KeyCompanionManager.isAssociatedWithSelected(this)) {
-            getString(R.string.companion_associated, selectedCarLabel())
-        } else {
-            getString(R.string.companion_unassociated)
+        if (!hasSelectedKeyName()) return getString(R.string.companion_no_key)
+        return when {
+            KeyCompanionManager.isAssociatedWithSelected(this) ->
+                getString(R.string.companion_associated, selectedCarLabel())
+            KeyCompanionManager.isAssociating() ->
+                getString(R.string.companion_scanning, selectedCarLabel())
+            else -> getString(R.string.companion_unassociated)
         }
     }
 
     private fun handleCompanionKey() {
+        if (!hasSelectedKeyName()) {
+            toast(getString(R.string.companion_select_key_first))
+            return
+        }
         if (!KeyCompanionManager.isSupported(this)) {
             ui.showDialog(
                 title = getString(R.string.title_companion_key),
                 message = getString(R.string.companion_unsupported),
                 positive = DialogAction(getString(R.string.action_ok))
             )
-            return
-        }
-        if (noCarSelected()) {
-            toast(getString(R.string.companion_select_key_first))
             return
         }
         if (KeyCompanionManager.isAssociatedWithSelected(this)) {
@@ -983,6 +999,10 @@ class MainActivity : Activity() {
             )
             return
         }
+        if (KeyCompanionManager.isAssociating()) {
+            toast(getString(R.string.companion_associating_toast, selectedCarLabel()))
+            return
+        }
         if (!requireBluetooth(BluetoothAction.CHOOSE_COMPANION)) return
         ui.showDialog(
             title = getString(R.string.companion_add_title),
@@ -993,14 +1013,22 @@ class MainActivity : Activity() {
     }
 
     private fun startCompanionAssociate() {
-        if (noCarSelected()) {
+        if (!hasSelectedKeyName()) {
             toast(getString(R.string.companion_select_key_first))
             return
         }
         if (!requireBluetooth(BluetoothAction.CHOOSE_COMPANION)) return
-        if (!KeyCompanionManager.associateSelected(this, KeyCompanionManager.REQUEST_ASSOCIATE_COMPANION)) {
+        if (KeyCompanionManager.isAssociatedWithSelected(this)) {
+            KeyCompanionManager.ensureObserving(this)
+            refreshUi()
+            return
+        }
+        if (KeyCompanionManager.associateSelected(this, KeyCompanionManager.REQUEST_ASSOCIATE_COMPANION)) {
+            toast(getString(R.string.companion_associating_toast, selectedCarLabel()))
+        } else {
             toast(getString(R.string.companion_associate_unavailable))
         }
+        refreshUi()
     }
 
     private fun selectedCarLabel(): String = when {

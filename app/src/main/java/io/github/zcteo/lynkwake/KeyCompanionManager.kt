@@ -1,10 +1,13 @@
 package io.github.zcteo.lynkwake
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanFilter
 import android.companion.AssociationInfo
 import android.companion.AssociationRequest
-import android.companion.BluetoothDeviceFilter
+import android.companion.BluetoothLeDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.companion.ObservingDevicePresenceRequest
 import android.content.Context
@@ -13,22 +16,25 @@ import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.widget.Toast
 import java.util.regex.Pattern
 
 /**
  * Android 13+ CompanionDeviceManager 关联与存在检测。
  *
- * 数字钥匙设备使用 RPA（可解析私有地址）且已与手机配对，系统可以用 IRK 解析地址，
- * 适合通过 CDM 观察设备出现/消失；由系统服务扫描并回调 CompanionDeviceService，
- * 不依赖本应用的 BLE 扫描在息屏时保持活跃。
+ * 数字钥匙是 LE-only 广播并使用 RPA（可解析私有地址）；关联必须使用 BLE 设备过滤器，
+ * 系统才会启动 BLE 扫描发现设备。适合通过 CDM 观察设备出现/消失；由系统服务扫描并
+ * 回调 CompanionDeviceService，不依赖本应用的 BLE 扫描在息屏时保持活跃。
  */
 object KeyCompanionManager {
     const val REQUEST_ASSOCIATE_COMPANION = 4102
-    private const val VEHICLE_NAME_PATTERN = "^Lynk&CoVehicle[0-9]+$"
 
     @Volatile
     private var observedInProcess = false
+
+    @Volatile
+    private var associating = false
 
     @Volatile
     private var lastAppearedAt = 0L
@@ -45,6 +51,49 @@ object KeyCompanionManager {
     @Volatile
     private var lastMismatchToastAt = 0L
 
+    @Volatile
+    private var associateStartedAtElapsed = 0L
+
+    private fun elapsedSinceAssociate(): Long {
+        val startedAt = associateStartedAtElapsed
+        return if (startedAt > 0L) SystemClock.elapsedRealtime() - startedAt else -1L
+    }
+
+    private fun ageText(time: Long): String {
+        if (time <= 0L) return "never"
+        val age = System.currentTimeMillis() - time
+        return if (age < 0L) "0ms" else "${age}ms"
+    }
+
+    private fun permissionGranted(context: Context, permission: String): Boolean =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("NewApi")
+    private fun associationDiagnostics(context: Context): String {
+        val app = context.applicationContext
+        WakeState.load(app)
+        val cdm = app.getSystemService(CompanionDeviceManager::class.java)
+        val associationCount = try {
+            cdm?.myAssociations?.size ?: -1
+        } catch (_: Exception) {
+            -1
+        }
+        val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
+        val scanGranted = permissionGranted(app, Manifest.permission.BLUETOOTH_SCAN)
+        val connectGranted = permissionGranted(app, Manifest.permission.BLUETOOTH_CONNECT)
+        val observeGranted = permissionGranted(
+            app,
+            "android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE"
+        )
+        return "supported=${isSupported(app)} sdk=${Build.VERSION.SDK_INT} " +
+            "associated=${isAssociated(app)} associationCount=$associationCount " +
+            "observing=$observedInProcess bluetoothEnabled=${adapter?.isEnabled == true} " +
+            "scanGranted=$scanGranted connectGranted=$connectGranted observeGranted=$observeGranted " +
+            "monitoring=${Prefs.monitoring(app)} serviceRunning=${WakeState.running} " +
+            "bleLastSeenAge=${ageText(WakeState.lastSeenAt)} " +
+            "companionLastSeenAge=${ageText(WakeState.companionSeenAt)}"
+    }
+
     fun isSupported(context: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)
@@ -55,6 +104,9 @@ object KeyCompanionManager {
     /** 系统关联存在且当前进程已成功注册设备存在观察。 */
     fun isObserving(context: Context): Boolean =
         isAssociated(context) && observedInProcess
+
+    /** 是否正在等待系统关联选择器/关联结果。 */
+    fun isAssociating(): Boolean = associating
 
     /** 当前系统关联是否就是第一项已选择的数字钥匙；关联只允许对应第一项。 */
     fun isAssociatedWithSelected(context: Context): Boolean {
@@ -83,25 +135,29 @@ object KeyCompanionManager {
     fun observationAvailable(context: Context): Boolean = isObserving(context)
 
     /**
-     * 选择第一项数字钥匙后自动发起系统关联；系统选择器仍需要用户确认一次。
-     * 返回 true 表示已弹出系统关联流程。
-     */
-    fun autoAssociateIfSupported(activity: Activity): Boolean =
-        associateSelected(activity, REQUEST_ASSOCIATE_COMPANION)
-
-    /**
-     * 关联只能针对第一项已选择的数字钥匙。如果已关联的是另一把钥匙，先解除旧关联。
-     * 返回 true 表示已发起系统关联流程（或已有同一个关联，无需重复）。
+     * 关联只能针对第一项已选择的数字钥匙（必须已有名称）。如果已关联的是另一把钥匙，先解除旧关联。
+     * 返回 true 表示已发起系统关联流程。
      */
     fun associateSelected(activity: Activity, requestCode: Int): Boolean {
-        if (!isSupported(activity)) return false
-        val name = Prefs.name(activity)
+        if (!isSupported(activity)) {
+            AppLog.w(activity, "companion associate skipped: unsupported")
+            return false
+        }
+        val name = Prefs.name(activity).trim()
         val address = Prefs.address(activity)
-        if (name.isEmpty() && address.isEmpty()) return false
+        if (name.isEmpty()) {
+            AppLog.w(activity, "companion associate skipped: no selected key name")
+            return false
+        }
         if (isAssociatedWithSelected(activity)) {
             ensureObserving(activity)
             return false
         }
+        AppLog.i(
+            activity,
+            "companion associate selected namePresent=${name.isNotEmpty()} " +
+                "addressPresent=${address.isNotEmpty()} existingAssociation=${isAssociated(activity)}"
+        )
         if (isAssociated(activity)) {
             AppLog.i(activity, "companion association differs from selected key, replacing")
             disassociate(activity)
@@ -123,26 +179,23 @@ object KeyCompanionManager {
         } catch (_: Exception) {
             ""
         }
-        val selectedName = expectedName.ifBlank { Prefs.name(app) }
+        val selectedName = expectedName.ifBlank { Prefs.name(app) }.trim()
         val selectedAddress = expectedAddress.ifBlank { Prefs.address(app) }
-        if (selectedName.isEmpty() && selectedAddress.isEmpty()) {
-            AppLog.w(app, "companion association rejected: no selected key id=$id")
+        val currentName = Prefs.name(app).trim()
+        if (selectedName.isEmpty() || currentName.isEmpty() ||
+            !currentName.equals(selectedName, ignoreCase = true)
+        ) {
+            AppLog.w(app, "companion association rejected: selected key changed or missing id=$id")
             disassociateById(app, id)
             return false
         }
-        val nameMatches = displayName.isNotEmpty() && selectedName.isNotEmpty() &&
+        // 只允许关联第一项当前数字钥匙：必须按名称匹配，不能回退到地址或任意领克设备。
+        val nameMatches = displayName.isNotEmpty() &&
             displayName.equals(selectedName, ignoreCase = true)
         val addressMatches = address.isNotEmpty() && selectedAddress.isNotEmpty() &&
             address.equals(selectedAddress, ignoreCase = true)
-        val nameVerifiable = displayName.isNotEmpty() && selectedName.isNotEmpty()
-        val addressVerifiable = address.isNotEmpty() && selectedAddress.isNotEmpty()
-        val matches = when {
-            nameVerifiable -> nameMatches
-            addressVerifiable -> addressMatches
-            else -> true
-        }
-        if (!matches) {
-            AppLog.w(app, "companion association mismatch selected key, rejected id=$id")
+        if (!nameMatches) {
+            AppLog.w(app, "companion association mismatch selected key name, rejected id=$id")
             disassociateById(app, id)
             val now = System.currentTimeMillis()
             if (now - lastMismatchToastAt >= 2_000L) {
@@ -167,9 +220,12 @@ object KeyCompanionManager {
         }
         AppLog.i(
             app,
-            "companion associated id=$id hasAddress=${address.isNotEmpty()} nameMatched=$nameMatches addressMatched=$addressMatches"
+            "companion associated id=$id hasAddress=${address.isNotEmpty()} " +
+                "hasDisplayName=${displayName.isNotEmpty()} nameMatched=$nameMatches " +
+                "addressMatched=$addressMatches unchanged=$unchanged"
         )
         observedInProcess = startObserving(app, id, address)
+        AppLog.i(app, "companion associated observing=$observedInProcess")
         notifyService(app, WakeService.ACTION_COMPANION_CHANGED, startIfStopped = false)
         return !unchanged
     }
@@ -187,38 +243,65 @@ object KeyCompanionManager {
     private fun associate(activity: Activity, requestCode: Int): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         if (!isSupported(activity)) return false
-        val selectedName = Prefs.name(activity)
+        val selectedName = Prefs.name(activity).trim()
         val selectedAddress = Prefs.address(activity)
-        if (selectedName.isEmpty() && selectedAddress.isEmpty()) return false
-        val cdm = activity.getSystemService(CompanionDeviceManager::class.java) ?: return false
-        // 数字钥匙使用 RPA 地址轮换，不能按上次地址过滤；已选择第一项时完全按当前钥匙名称精确过滤。
-        val namePattern = if (selectedName.isNotEmpty()) {
-            Pattern.compile("^" + Pattern.quote(selectedName) + "$", Pattern.CASE_INSENSITIVE)
-        } else {
-            Pattern.compile(VEHICLE_NAME_PATTERN, Pattern.CASE_INSENSITIVE)
+        if (selectedName.isEmpty()) {
+            AppLog.w(activity, "companion associate skipped: no selected key name")
+            return false
         }
-        val filter = BluetoothDeviceFilter.Builder()
+        val cdm = activity.getSystemService(CompanionDeviceManager::class.java) ?: return false
+        // 只允许关联第一项当前数字钥匙；数字钥匙使用 RPA 地址轮换，不能按地址过滤。
+        val namePattern = Pattern.compile(
+            "^" + Pattern.quote(selectedName) + "$",
+            Pattern.CASE_INSENSITIVE
+        )
+        // 数字钥匙是 LE-only 广播，必须使用 BLE 过滤器；BluetoothDeviceFilter 只会触发系统经典蓝牙发现。
+        val filter = BluetoothLeDeviceFilter.Builder()
             .setNamePattern(namePattern)
+            .setScanFilter(ScanFilter.Builder().setDeviceName(selectedName).build())
             .build()
         val request = AssociationRequest.Builder()
             .addDeviceFilter(filter)
             .setSingleDevice(true)
             .build()
-        AppLog.i(activity, "companion associate request nameOnly exact=${selectedName.isNotEmpty()}")
+        associateStartedAtElapsed = SystemClock.elapsedRealtime()
+        AppLog.i(
+            activity,
+            "companion associate request filter=ble nameOnly exact=true " +
+                "scanFilterName=true singleDevice=true " +
+                "diag[${associationDiagnostics(activity)}]"
+        )
         expectedName = selectedName
         expectedAddress = selectedAddress
         val callback = object : CompanionDeviceManager.Callback() {
             override fun onAssociationPending(intentSender: IntentSender) {
+                AppLog.i(
+                    activity,
+                    "companion associate pending elapsedMs=${elapsedSinceAssociate()}"
+                )
                 try {
                     activity.startIntentSenderForResult(intentSender, requestCode, null, 0, 0, 0)
-                    AppLog.i(activity, "companion associate launch")
+                    AppLog.i(
+                        activity,
+                        "companion associate launch elapsedMs=${elapsedSinceAssociate()}"
+                    )
                 } catch (e: Exception) {
-                    AppLog.w(activity, "companion associate launch failed", e)
+                    associating = false
+                    AppLog.w(
+                        activity,
+                        "companion associate launch failed elapsedMs=${elapsedSinceAssociate()}: " +
+                            "${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}"
+                    )
                     Toast.makeText(activity, activity.getString(R.string.companion_associate_failed), Toast.LENGTH_SHORT).show()
                 }
             }
 
             override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                associating = false
+                AppLog.i(
+                    activity,
+                    "companion associate created callback elapsedMs=${elapsedSinceAssociate()}"
+                )
                 val isNew = handleAssociationCreated(activity, associationInfo)
                 if (isNew) {
                     Toast.makeText(
@@ -230,15 +313,28 @@ object KeyCompanionManager {
             }
 
             override fun onFailure(error: CharSequence?) {
-                AppLog.w(activity, "companion associate failed: ${error.toString().take(120)}")
+                associating = false
+                AppLog.w(
+                    activity,
+                    "companion associate failed elapsedMs=${elapsedSinceAssociate()} " +
+                        "error=${error.toString().take(160)} " +
+                        "diag[${associationDiagnostics(activity)}]"
+                )
                 Toast.makeText(activity, activity.getString(R.string.companion_associate_failed), Toast.LENGTH_SHORT).show()
             }
         }
         return try {
+            associating = true
             cdm.associate(request, activity.mainExecutor, callback)
+            AppLog.i(activity, "companion associate requested")
             true
         } catch (e: Exception) {
-            AppLog.w(activity, "companion associate error", e)
+            associating = false
+            AppLog.w(
+                activity,
+                "companion associate error: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)} " +
+                    "diag[${associationDiagnostics(activity)}]"
+            )
             false
         }
     }
@@ -246,8 +342,24 @@ object KeyCompanionManager {
     @SuppressLint("NewApi")
     fun onActivityResult(activity: Activity, resultCode: Int, data: Intent?): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        associating = false
+        val elapsedMs = elapsedSinceAssociate()
+        val hasAssociation = try {
+            data?.hasExtra(CompanionDeviceManager.EXTRA_ASSOCIATION) == true
+        } catch (_: Exception) {
+            false
+        }
+        AppLog.i(
+            activity,
+            "companion associate result resultCode=$resultCode hasData=${data != null} " +
+                "hasAssociation=$hasAssociation elapsedMs=$elapsedMs"
+        )
         if (resultCode != Activity.RESULT_OK || data == null) {
-            AppLog.i(activity, "companion associate canceled")
+            AppLog.i(
+                activity,
+                "companion associate canceled resultCode=$resultCode elapsedMs=$elapsedMs " +
+                    "diag[${associationDiagnostics(activity)}]"
+            )
             Toast.makeText(activity, activity.getString(R.string.companion_associate_canceled), Toast.LENGTH_SHORT).show()
             return false
         }
@@ -257,7 +369,11 @@ object KeyCompanionManager {
             null
         }
         if (info == null) {
-            AppLog.w(activity, "companion associate result missing")
+            AppLog.w(
+                activity,
+                "companion associate result missing elapsedMs=$elapsedMs " +
+                    "diag[${associationDiagnostics(activity)}]"
+            )
             return false
         }
         val isNew = handleAssociationCreated(activity, info)
@@ -309,6 +425,11 @@ object KeyCompanionManager {
         }
         if (!observedInProcess) {
             observedInProcess = startObserving(app, id, address)
+            AppLog.i(
+                app,
+                "companion ensure observing id=$id hasAddress=${address.isNotEmpty()} " +
+                    "hasDisplayName=${displayName.isNotEmpty()} started=$observedInProcess"
+            )
         }
     }
 
@@ -347,7 +468,10 @@ object KeyCompanionManager {
             AppLog.i(context, "companion observing id=$id")
             true
         } catch (e: Exception) {
-            AppLog.w(context, "companion observe failed", e)
+            AppLog.w(
+                context,
+                "companion observe failed id=$id: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}"
+            )
             false
         }
     }
