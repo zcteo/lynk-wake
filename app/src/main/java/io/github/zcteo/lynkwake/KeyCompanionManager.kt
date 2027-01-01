@@ -131,7 +131,7 @@ object KeyCompanionManager {
             .ifBlank { Prefs.name(context) }
             .ifBlank { context.getString(R.string.key_selected_unnamed) }
 
-    /** 当前是否存在可用的系统关联观察；决定离车补锁是否走严格判定。 */
+    /** 当前是否存在可用的系统关联观察；决定自动锁车是否走严格判定。 */
     fun observationAvailable(context: Context): Boolean = isObserving(context)
 
     /**
@@ -576,7 +576,7 @@ object KeyCompanionManager {
         if (!started) AppLog.w(app, "companion lost service notify failed")
     }
 
-    /** API 36 的 BT 断开事件仅记录，不作为离车补锁的消失依据。 */
+    /** API 36 的 BT 断开事件仅记录，不作为自动锁车的消失依据。 */
     fun handleBtDisconnected(context: Context) {
         AppLog.i(context.applicationContext, "companion bt disconnected (ignored for departure)")
     }

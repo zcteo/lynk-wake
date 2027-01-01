@@ -36,7 +36,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * - 两者冲突或都无法识别时返回 UNKNOWN，不做猜测。
  *
  * 通过 AppWidgetHost 托管已授权的领克卡片：既供后台 Service 读取锁态，
- * 也把同一个卡片视图交给界面展示。仅当用户开启「离车补锁」且在离车后
+ * 也把同一个卡片视图交给界面展示。仅当用户开启「自动锁车」且在离车后
  * 卡片仍为已解锁时，才程序化点击官方卡片的锁定按钮，并只确认标题匹配
  * 上锁的官方弹窗；其他情况下不点击、不修改卡片。
  */
@@ -205,7 +205,7 @@ object LynkCardMonitor {
     fun requestLock(context: Context, callback: (LockRequestResult, String) -> Unit) {
         mainHandler.post {
             if (pendingLock != null) {
-                callback(LockRequestResult.FAILED, "上一次离车补锁尚未结束")
+                callback(LockRequestResult.FAILED, "上一次自动锁车尚未结束")
                 return@post
             }
             val app = context.applicationContext
@@ -477,7 +477,7 @@ object LynkCardMonitor {
             mainHandler.post { parseCurrent() }
         }
 
-        // 界面触摸不转发给官方卡片按钮；离车补锁通过 performClick 程序化点击。
+        // 界面触摸不转发给官方卡片按钮；自动锁车通过 performClick 程序化点击。
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean = false
     }
 

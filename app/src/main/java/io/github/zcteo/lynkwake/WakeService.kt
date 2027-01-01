@@ -49,7 +49,8 @@ class WakeService : Service() {
     private var cardPausedForUnlock = false
     private var hostConnected = false
     private var hostStatusKnown = false
-    private val pausedForUnlock: Boolean get() = hostConnected || cardPausedForUnlock
+    private val pausedForUnlock: Boolean
+        get() = Prefs.pauseOnUnlock(this) && (hostConnected || cardPausedForUnlock)
     private var scanStartedWall = 0L
     private var unlockPauseStartedWall = 0L
     // 解锁暂停后至少见到过一次数字钥匙广播，才会把后续“信号消失”视为离车。
@@ -91,7 +92,7 @@ class WakeService : Service() {
                 val now = System.currentTimeMillis()
                 val deadline = departureLostDeadline()
                 if (deadline == null) {
-                    // 严格模式：系统关联已建立时等待其 disappeared，不再只凭 BLE 超时补锁。
+                    // 严格模式：系统关联已建立时等待其 disappeared，不再只凭 BLE 超时锁车。
                     return
                 }
                 if (now >= deadline) {
@@ -130,7 +131,8 @@ class WakeService : Service() {
     }
 
     private fun departureLockEligible(): Boolean =
-        Prefs.departureLock(this) &&
+        Prefs.pauseOnUnlock(this) &&
+            Prefs.departureLock(this) &&
             pausedSignalSeen &&
             !departureLockInFlight &&
             hostStatusKnown &&
@@ -138,7 +140,7 @@ class WakeService : Service() {
             LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED
 
     /**
-     * 离车补锁严格模式：
+     * 自动锁车严格模式：
      * - 系统关联已建立且观察正常：必须收到其 BLE disappeared 事件，并在之后 10 秒内没有任何出现信号；
      * - 系统关联未建立/观察不可用：退回应用 BLE 扫描 10 秒无广播的原有判定。
      * 返回 null 表示暂时没有消失证据，等待系统关联消失事件或后续出现事件。
@@ -192,7 +194,7 @@ class WakeService : Service() {
                             pausedSignalSeen = false
                             handler.removeCallbacks(signalLostCheck)
                             WakeState.hostConnected = false
-                            WakeState.pausedByUnlock = cardPausedForUnlock
+                            WakeState.pausedByUnlock = pausedForUnlock
                         }
                     }
                 }
@@ -283,14 +285,20 @@ class WakeService : Service() {
                 onCompanionLost()
                 return START_STICKY
             }
-            if (!Prefs.monitoring(this) || !Prefs.departureLock(this)) {
-                logI("companion lost ignored: monitoring/departure lock off")
+            if (!Prefs.monitoring(this) || !Prefs.pauseOnUnlock(this) || !Prefs.departureLock(this)) {
+                logI("companion lost ignored: monitoring/pause wake/departure lock off")
                 return START_NOT_STICKY
             }
         }
-        if (action == ACTION_RELOAD_CARD || action == ACTION_RELOAD_HOST) {
+        if (action == ACTION_RELOAD_CARD || action == ACTION_RELOAD_HOST ||
+            action == ACTION_RELOAD_PAUSE
+        ) {
             if (WakeState.running) {
-                if (action == ACTION_RELOAD_CARD) reloadCardSession() else refreshHostConnectionFromProfiles()
+                when (action) {
+                    ACTION_RELOAD_CARD -> reloadCardSession()
+                    ACTION_RELOAD_HOST -> refreshHostConnectionFromProfiles()
+                    ACTION_RELOAD_PAUSE -> reloadPauseSetting()
+                }
                 return START_STICKY
             }
             if (!Prefs.monitoring(this)) return START_NOT_STICKY
@@ -319,6 +327,7 @@ class WakeService : Service() {
         syncForegroundState()
         scheduleScan()
         refreshHostConnectionFromProfiles()
+        if (action == ACTION_RELOAD_PAUSE) reloadPauseSetting()
         if (action == ACTION_COMPANION_LOST) onCompanionLost()
         return START_STICKY
     }
@@ -651,7 +660,7 @@ class WakeService : Service() {
         }
         handler.removeCallbacks(resumeScan)
         handler.removeCallbacks(scanRefresh)
-        // 不在这里移除 signalLostCheck：系统关联消失后的离车补锁计时不能因扫描停止而丢失。
+        // 不在这里移除 signalLostCheck：系统关联消失后的自动锁车计时不能因扫描停止而丢失。
     }
 
     override fun onDestroy() {
@@ -702,10 +711,43 @@ class WakeService : Service() {
         pausedSignalSeen = false
         departureLockInFlight = false
         unlockPauseStartedWall = if (hostConnected) System.currentTimeMillis() else 0L
-        WakeState.pausedByUnlock = hostConnected
+        WakeState.pausedByUnlock = pausedForUnlock
         // 绑定/移除已释放旧 Host；订阅时复用界面刚挂载的新视图，避免界面留在旧卡片上。
         cardSubscribed = true
         LynkCardMonitor.subscribe(this, cardListener)
+    }
+
+    private fun reloadPauseSetting() {
+        val enabled = Prefs.pauseOnUnlock(this)
+        logI("pause wake reloaded enabled=$enabled hostConnected=$hostConnected cardPaused=$cardPausedForUnlock")
+        if (!enabled) {
+            pausedSignalSeen = false
+            unlockPauseStartedWall = 0L
+            handler.removeCallbacks(signalLostCheck)
+            WakeState.pausedByUnlock = false
+            scheduleScan()
+            return
+        }
+        if (!cardPausedForUnlock &&
+            LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED
+        ) {
+            cardPausedForUnlock = true
+            pausedSignalSeen = false
+        }
+        if (pausedForUnlock) {
+            if (hostConnected) {
+                handler.removeCallbacks(signalLostCheck)
+                WakeState.pausedByUnlock = true
+            } else {
+                unlockPauseStartedWall = System.currentTimeMillis()
+                WakeState.pausedByUnlock = true
+                inheritCompanionEvidence()
+                scheduleSignalLostCheck()
+            }
+        } else {
+            WakeState.pausedByUnlock = false
+            handler.removeCallbacks(signalLostCheck)
+        }
     }
 
     private fun onHostConnectionChanged(connected: Boolean) {
@@ -716,17 +758,24 @@ class WakeService : Service() {
         }
         hostConnected = connected
         WakeState.hostConnected = connected
-        logI("host connected=$connected")
+        logI("host connected=$connected pauseWake=${Prefs.pauseOnUnlock(this)}")
         if (connected) {
-            // 主机蓝牙连接优先于卡片锁态：即使卡片未及时更新为已解锁也暂停唤醒。
+            // 主机蓝牙连接优先于卡片锁态：开启「暂停唤醒」时暂停唤醒。
             handler.removeCallbacks(signalLostCheck)
-            WakeState.pausedByUnlock = true
+            WakeState.pausedByUnlock = pausedForUnlock
         } else if (cardPausedForUnlock) {
             // 主机断开后仍以卡片解锁为准，重新开始信号消失计时。
-            unlockPauseStartedWall = System.currentTimeMillis()
-            WakeState.pausedByUnlock = true
-            inheritCompanionEvidence()
-            scheduleSignalLostCheck()
+            if (Prefs.pauseOnUnlock(this)) {
+                unlockPauseStartedWall = System.currentTimeMillis()
+                WakeState.pausedByUnlock = true
+                inheritCompanionEvidence()
+                scheduleSignalLostCheck()
+            } else {
+                pausedSignalSeen = false
+                unlockPauseStartedWall = 0L
+                WakeState.pausedByUnlock = false
+                handler.removeCallbacks(signalLostCheck)
+            }
         } else {
             pausedSignalSeen = false
             unlockPauseStartedWall = 0L
@@ -897,12 +946,13 @@ class WakeService : Service() {
                     source,
                     getString(if (success) R.string.result_success else R.string.result_failure)
                 )
-                val baseDetail = if (success) {
-                    getString(R.string.departure_lock_success_detail)
+                val detailText = if (success) {
+                    sourceDetail
+                } else if (detail.isBlank()) {
+                    sourceDetail
                 } else {
-                    detail
+                    "$detail；$sourceDetail"
                 }
-                val detailText = if (baseDetail.isBlank()) sourceDetail else "$baseDetail；$sourceDetail"
                 WakeState.addWakeLog(
                     this@WakeService,
                     System.currentTimeMillis(),
@@ -913,7 +963,7 @@ class WakeService : Service() {
                 )
                 logI("departure lock result=$result source=${if (fromCompanion) "companion" else "scan"} detail=$detail")
                 if (!success && cardPausedForUnlock) {
-                    // 一次补锁失败后恢复原唤醒逻辑，避免卡片停在已解锁时一直暂停。
+                    // 一次锁车失败后恢复原唤醒逻辑，避免卡片停在已解锁时一直暂停。
                     clearUnlockPause()
                 }
             }
@@ -924,7 +974,7 @@ class WakeService : Service() {
         cardPausedForUnlock = false
         pausedSignalSeen = false
         unlockPauseStartedWall = 0L
-        WakeState.pausedByUnlock = hostConnected
+        WakeState.pausedByUnlock = pausedForUnlock
         handler.removeCallbacks(signalLostCheck)
     }
 
@@ -936,23 +986,18 @@ class WakeService : Service() {
                     cardPausedForUnlock = true
                     pausedSignalSeen = false
                     if (!hostConnected) unlockPauseStartedWall = System.currentTimeMillis()
-                    inheritCompanionEvidence()
-                    logI("card unlocked: pause wake pausedSignalSeen=$pausedSignalSeen")
+                    if (Prefs.pauseOnUnlock(this)) inheritCompanionEvidence()
+                    logI("card unlocked: pauseWake=${Prefs.pauseOnUnlock(this)} pausedSignalSeen=$pausedSignalSeen")
                 }
-                WakeState.pausedByUnlock = true
+                WakeState.pausedByUnlock = pausedForUnlock
                 scheduleSignalLostCheck()
             }
             LynkCardMonitor.LockState.LOCKED -> {
                 cardPausedForUnlock = false
                 pausedSignalSeen = false
-                if (hostConnected) {
-                    // 主机蓝牙仍连接时保持暂停，优先级高于卡片锁态。
-                    WakeState.pausedByUnlock = true
-                } else {
-                    unlockPauseStartedWall = 0L
-                    WakeState.pausedByUnlock = false
-                    handler.removeCallbacks(signalLostCheck)
-                }
+                if (!pausedForUnlock) unlockPauseStartedWall = 0L
+                WakeState.pausedByUnlock = pausedForUnlock
+                handler.removeCallbacks(signalLostCheck)
             }
             LynkCardMonitor.LockState.UNKNOWN -> Unit
         }
@@ -962,6 +1007,7 @@ class WakeService : Service() {
         private const val ACTION_SCAN_RESULT = "io.github.zcteo.lynkwake.SCAN_RESULT"
         const val ACTION_RELOAD_CARD = "io.github.zcteo.lynkwake.RELOAD_CARD"
         const val ACTION_RELOAD_HOST = "io.github.zcteo.lynkwake.RELOAD_HOST"
+        const val ACTION_RELOAD_PAUSE = "io.github.zcteo.lynkwake.RELOAD_PAUSE"
         const val ACTION_COMPANION_SEEN = "io.github.zcteo.lynkwake.COMPANION_SEEN"
         const val ACTION_COMPANION_LOST = "io.github.zcteo.lynkwake.COMPANION_LOST"
         const val ACTION_COMPANION_CHANGED = "io.github.zcteo.lynkwake.COMPANION_CHANGED"

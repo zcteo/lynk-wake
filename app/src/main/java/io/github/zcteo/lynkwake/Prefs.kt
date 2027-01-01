@@ -20,6 +20,7 @@ object Prefs {
     private const val KEY_WAKE_LOGS = "wake_logs"
     private const val KEY_WIDGET_ID = "widget_id"
     private const val KEY_DEPARTURE_LOCK = "departure_lock"
+    private const val KEY_PAUSE_ON_UNLOCK = "pause_on_unlock"
     private const val KEY_COMPANION_ASSOCIATION_ID = "companion_association_id"
     private const val KEY_COMPANION_ADDRESS = "companion_address"
     private const val KEY_COMPANION_NAME = "companion_name"
@@ -125,6 +126,14 @@ object Prefs {
 
     fun setWidgetId(context: Context, widgetId: Int) {
         prefs(context).edit().putInt(KEY_WIDGET_ID, widgetId).apply()
+    }
+
+    /** 蓝牙已连接或卡片显示已解锁时是否暂停唤醒；默认开启。 */
+    fun pauseOnUnlock(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PAUSE_ON_UNLOCK, true)
+
+    fun setPauseOnUnlock(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PAUSE_ON_UNLOCK, enabled).apply()
     }
 
     /** 离车后卡片仍显示已解锁时，是否自动点击卡片锁定按钮；默认关闭。 */

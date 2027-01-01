@@ -77,6 +77,7 @@ class MainActivity : Activity() {
     private lateinit var hideRecentsCheck: DashboardSwitch
     private lateinit var departureLockCheck: DashboardSwitch
     private var departureLockRow: View? = null
+    private lateinit var pauseWakeCheck: DashboardSwitch
     private lateinit var logList: LinearLayout
     private lateinit var hostDeviceView: TextView
     private lateinit var scanResultsPanel: View
@@ -294,6 +295,23 @@ class MainActivity : Activity() {
         if (!bound && Prefs.departureLock(this)) Prefs.setDepartureLock(this, false)
         vehicleDetailView = entry(R.id.state_entry).subtitle
         hostDeviceView = entry(R.id.host_entry) { showHostPicker() }.subtitle
+        pauseWakeCheck = findViewById<DashboardSwitch>(R.id.pause_wake_switch).apply {
+            isChecked = Prefs.pauseOnUnlock(this@MainActivity)
+            setOnCheckedChangeListener { _, checked ->
+                Prefs.setPauseOnUnlock(this@MainActivity, checked)
+                AppLog.i(this@MainActivity, "pause wake setting=$checked")
+                if (!checked) {
+                    WakeState.pausedByUnlock = false
+                } else if (WakeState.hostConnected ||
+                    WakeState.lockState == LynkCardMonitor.LockState.UNLOCKED
+                ) {
+                    WakeState.pausedByUnlock = true
+                }
+                notifyMonitoringService(WakeService.ACTION_RELOAD_PAUSE)
+                refreshUi()
+            }
+        }
+        entry(R.id.pause_wake_entry) { pauseWakeCheck.performClick() }
         departureLockCheck = findViewById<DashboardSwitch>(R.id.departure_lock_switch).apply {
             isChecked = bound && Prefs.departureLock(this@MainActivity)
             setOnCheckedChangeListener { _, checked ->
@@ -964,6 +982,10 @@ class MainActivity : Activity() {
             Page.VEHICLE -> {
                 vehicleDetailView.text = lockStateSummaryText()
                 if (::hostDeviceView.isInitialized) hostDeviceView.text = hostSummaryText()
+                if (::pauseWakeCheck.isInitialized) {
+                    val checked = Prefs.pauseOnUnlock(this)
+                    if (pauseWakeCheck.isChecked != checked) pauseWakeCheck.isChecked = checked
+                }
                 val bound = Prefs.widgetId(this) != AppWidgetManager.INVALID_APPWIDGET_ID
                 if (!bound && Prefs.departureLock(this)) Prefs.setDepartureLock(this, false)
                 departureLockRow?.visibility = if (bound) View.VISIBLE else View.GONE
@@ -1302,19 +1324,27 @@ class MainActivity : Activity() {
             WakeState.wakeLogs().asReversed().forEach { log ->
                 val result = if (log.success) getString(R.string.result_success) else getString(R.string.result_failure)
                 val isDepartureLock = log.source.startsWith(departureSource)
+                val departureLockSuccess = isDepartureLock && log.success
                 val time = format.format(Date(log.time))
                 val summary = if (isDepartureLock) {
                     getString(R.string.departure_lock_log_summary, time, log.source)
                 } else {
                     getString(R.string.wake_log_summary, time, log.source)
                 }
-                val title = if (isDepartureLock) {
-                    getString(R.string.departure_lock_log_title, result)
-                } else {
-                    getString(R.string.wake_log_title, result)
+                val title = when {
+                    departureLockSuccess -> getString(R.string.departure_lock_success_title)
+                    isDepartureLock -> getString(R.string.departure_lock_log_title, result)
+                    else -> getString(R.string.wake_log_title, result)
                 }
-                val detail = log.detail.ifBlank {
-                    log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }.orEmpty()
+                val detail = if (departureLockSuccess) {
+                    val companion = getString(R.string.wake_source_departure_lock_companion)
+                    getString(
+                        if (log.source == companion) R.string.signal_source_companion else R.string.signal_source_scan
+                    )
+                } else {
+                    log.detail.ifBlank {
+                        log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }.orEmpty()
+                    }
                 }
                 logList.addView(ui.wakeLogItem(
                     title,

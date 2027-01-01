@@ -32,7 +32,7 @@ class KeyCompanionDeviceService : CompanionDeviceService() {
             DevicePresenceEvent.EVENT_BLE_APPEARED -> KeyCompanionManager.handleAppeared(this, "ble")
             DevicePresenceEvent.EVENT_BLE_DISAPPEARED -> KeyCompanionManager.handleDisappeared(this, "ble")
             DevicePresenceEvent.EVENT_BT_CONNECTED -> KeyCompanionManager.handleAppeared(this, "bt-connected")
-            // 经典/双模连接断开不等于数字钥匙离开，不能触发离车补锁。
+            // 经典/双模连接断开不等于数字钥匙离开，不能触发自动锁车。
             DevicePresenceEvent.EVENT_BT_DISCONNECTED -> KeyCompanionManager.handleBtDisconnected(this)
         }
     }

@@ -61,7 +61,7 @@ OplusAppStartupManager: isAllowStartFromStartService: prevent start com.lynkco.c
 - 参考项目 `LegacyLynkConfirmation` 不会无脑点确认：先核对本次派发后的新卡片 revision，再要求 `ty_confirm_title` 与 `LynkConfirmation.LOCK` 的标题集合匹配（`确认上锁车辆`、`确认锁车`、`确认锁定车辆`、`确认上锁车门`、`确认上锁`、`确认闭锁车辆`、`确认闭锁`；兼容问号、`确定`、`是否确认` 等前缀），最后才点击 `tv_verify`。
 - 参考项目通过 `HOST_ID`（`pocket-car-control` 用 `0x4c43`，本项目用 `0x4c57`）托管同一个卡片，不修改卡片 RemoteViews；点击动作由 RemoteViews 自带的点击监听器/PendingIntent 完成。`HostedView` 拦截真实触摸只影响手指操作，程序化 `performClick()` 仍会触发官方按钮逻辑。
 
-因此本项目的「离车补锁」复用同一套托管 View：默认 `dispatchTouchEvent` 返回 false 保持只读；仅在开关开启且数字钥匙广播从有到无、卡片仍为已解锁时，手动 layout 后 `performClick` 锁车按钮，并只对上锁标题的确认弹窗点击 `tv_verify`。
+因此本项目的「自动锁车」复用同一套托管 View：默认 `dispatchTouchEvent` 返回 false 保持只读；仅在开关开启且数字钥匙广播从有到无、卡片仍为已解锁时，手动 layout 后 `performClick` 锁车按钮，并只对上锁标题的确认弹窗点击 `tv_verify`。
 
 ## 6. ColorOS 息屏 BLE 扫描限制与验证（2026-12-28）
 
