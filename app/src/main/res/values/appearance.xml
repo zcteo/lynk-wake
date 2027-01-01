@@ -122,6 +122,15 @@
         <item name="android:buttonTint">@color/host_choice_tint</item>
         <item name="android:background">@drawable/bg_dialog_clickable</item>
     </style>
+    <style name="ScanChoice" parent="HostChoice">
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:button">@drawable/radio_scan</item>
+        <item name="android:minHeight">32dp</item>
+        <item name="android:paddingStart">2dp</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingBottom">2dp</item>
+    </style>
     <declare-styleable name="DashboardEntry">
         <attr name="entryTitle" format="string"/>
         <attr name="entrySummary" format="string"/>

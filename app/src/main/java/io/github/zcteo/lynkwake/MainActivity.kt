@@ -79,7 +79,8 @@ class MainActivity : Activity() {
     private var departureLockRow: View? = null
     private lateinit var logList: LinearLayout
     private lateinit var hostDeviceView: TextView
-    private lateinit var scanResultsContainer: LinearLayout
+    private lateinit var scanResultsPanel: View
+    private lateinit var scanResultsContainer: RadioGroup
     private var scanResultsSignature: String? = null
     private var scanEmptyNotice = false
     private var shownCardView: View? = null
@@ -282,6 +283,7 @@ class MainActivity : Activity() {
                 startSelectionScan()
             }
         }.subtitle
+        scanResultsPanel = findViewById(R.id.scan_results_panel)
         scanResultsContainer = findViewById(R.id.scan_results)
         scanResultsSignature = null
         scanEmptyNotice = false
@@ -824,6 +826,7 @@ class MainActivity : Activity() {
         if (!force && signature == scanResultsSignature) return
         scanResultsSignature = signature
         scanResultsContainer.removeAllViews()
+        scanResultsPanel.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         findViewById<View>(R.id.scan_empty).visibility = if (showEmpty) View.VISIBLE else View.GONE
         if (items.isEmpty()) return
         for ((name, result) in items) {
@@ -833,9 +836,35 @@ class MainActivity : Activity() {
                 continue
             }
             val selected = name.equals(selectedName, ignoreCase = true)
-            val subtitle = getString(R.string.scan_result_summary, result.rssi, if (selected) getString(R.string.selected_suffix) else "")
-            val row = ui.entry(name, subtitle, R.drawable.ic_car) { selectDevice(name, address) }
-            ui.add(scanResultsContainer, row.view)
+            val detail = getString(R.string.scan_result_summary, result.rssi)
+            val label = SpannableString("$name $detail").apply {
+                val detailStart = name.length + 1
+                setSpan(
+                    ForegroundColorSpan(getColor(R.color.muted)),
+                    detailStart,
+                    length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                setSpan(
+                    RelativeSizeSpan(resources.getFraction(R.fraction.host_detail_text_scale, 1, 1)),
+                    detailStart,
+                    length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            val choice = RadioButton(this, null, 0, R.style.ScanChoice).apply {
+                id = View.generateViewId()
+                text = label
+                isChecked = selected
+                setOnClickListener { selectDevice(name, address) }
+            }
+            scanResultsContainer.addView(
+                choice,
+                RadioGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
     }
 

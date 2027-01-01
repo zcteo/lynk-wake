@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">领克唤醒</string>
     <string name="accessibility_service_description">仅用于 1×1 透明悬浮窗保活，不读取屏幕内容。</string>
-    <string name="selected_suffix">" · 已选择"</string>
     <string name="title_key">数字钥匙</string>
     <string name="title_vehicle">车辆状态</string>
     <string name="title_signal_logs">扫描记录</string>
@@ -114,7 +113,8 @@
     <string name="ble_scan_failed">扫描失败（%1$d）</string>
     <string name="ble_scan_start_failed">启动扫描失败：%1$s</string>
     <string name="nearby_key_not_found">附近未发现领克数字钥匙</string>
-    <string name="scan_result_summary">%1$d dBm%2$s</string>
+    <string name="scan_results_title">扫描结果</string>
+    <string name="scan_result_summary">%1$d dBm</string>
     <string name="scan_countdown">正在扫描 · %1$d 秒（点击停止）</string>
     <string name="state_stopped">未开启</string>
     <string name="state_paused">暂停中</string>

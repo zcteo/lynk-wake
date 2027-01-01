@@ -30,7 +30,32 @@
         app:entryIcon="@drawable/ic_scan"
         app:entryArrow="true"
         app:entrySummary="@string/scan_idle"/>
-    <LinearLayout android:id="@+id/scan_results" style="@style/PageColumn"/>
+    <LinearLayout
+        android:id="@+id/scan_results_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="@dimen/card_spacing"
+        android:background="@drawable/bg_card"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:visibility="gone">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="4dp"
+            android:text="@string/scan_results_title"
+            android:textColor="@color/muted"
+            android:textSize="14sp"/>
+        <RadioGroup
+            android:id="@+id/scan_results"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:orientation="vertical"/>
+    </LinearLayout>
     <TextView
         android:id="@+id/scan_empty"
         style="@style/EntrySummary"
