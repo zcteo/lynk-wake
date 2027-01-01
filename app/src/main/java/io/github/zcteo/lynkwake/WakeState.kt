@@ -1,28 +1,61 @@
 package io.github.zcteo.lynkwake
 
 import android.content.Context
-import java.util.ArrayDeque
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 
 object WakeState {
-    data class SignalLog(val time: Long, val rssi: Int)
+    data class SignalLog(val id: Long, val time: Long, val rssi: Int)
+
+    enum class WakeKind(val value: Int, val logName: String) {
+        WAKE(0, "wake"),
+        DEPARTURE_LOCK(1, "departure_lock");
+
+        companion object {
+            fun fromValue(value: Int): WakeKind =
+                entries.firstOrNull { it.value == value } ?: WAKE
+        }
+    }
+
+    enum class WakeTrigger(val value: Int, val logName: String) {
+        SCAN(0, "scan"),
+        COMPANION(1, "companion"),
+        MANUAL(2, "manual");
+
+        companion object {
+            fun fromValue(value: Int): WakeTrigger =
+                entries.firstOrNull { it.value == value } ?: SCAN
+        }
+    }
+
     data class WakeLog(
+        val id: Long,
         val time: Long,
-        val source: String,
+        val kind: WakeKind,
+        val trigger: WakeTrigger,
         val success: Boolean,
-        val result: String,
-        val detail: String = ""
+        val detail: String = "",
+        val screenOn: Boolean
     )
 
-    private const val MAX_LOGS = 100
     private const val SIGNAL_LOG_INTERVAL_MS = 5_000L
     private const val SIGNAL_LOG_STRONG_INTERVAL_MS = 10_000L
     private const val SIGNAL_LOG_STRONG_RSSI = -70
     private const val SIGNAL_LOG_STRONG_STABLE_MS = 5_000L
     const val WAKE_COOLDOWN_MS = 120_000L
-    private val signalLogList = ArrayDeque<SignalLog>()
-    private val wakeLogList = ArrayDeque<WakeLog>()
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "WakeLogDb").apply { isDaemon = true }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var initialized = false
+    private var database: WakeLogDb? = null
     private var strongSignalSince = 0L
+    private var lastSignalLogTime = 0L
+
+    /** 每次实际写入记录时递增，界面据此增量刷新，不轮询数据库。 */
+    @Volatile var logRevision: Long = 0L
+        private set
 
     @Volatile var running: Boolean = false
     // 仅记录应用自身 BLE 扫描收到的信号；系统关联事件使用 companionSeenAt/companionLostAt。
@@ -41,52 +74,30 @@ object WakeState {
             if (initialized) return
             initialized = true
             val appContext = context.applicationContext
-            signalLogList.clear()
-            for (line in Prefs.signalLogsRaw(appContext).lineSequence()) {
-                if (line.isBlank()) continue
-                val parts = line.split('|', limit = 2)
-                if (parts.size != 2) continue
-                val time = parts[0].toLongOrNull() ?: continue
-                val rssi = parts[1].toIntOrNull() ?: continue
-                signalLogList.addLast(SignalLog(time, rssi))
-            }
-            while (signalLogList.size > MAX_LOGS) signalLogList.removeFirst()
-
-            wakeLogList.clear()
-            for (line in Prefs.wakeLogsRaw(appContext).lineSequence()) {
-                if (line.isBlank()) continue
-                val parts = line.split('|', limit = 5)
-                if (parts.size < 4) continue
-                val time = parts[0].toLongOrNull() ?: continue
-                val success = when (parts[2]) {
-                    "1" -> true
-                    "0" -> false
-                    else -> continue
-                }
-                wakeLogList.addLast(WakeLog(time, parts[1], success, parts[3], parts.getOrNull(4).orEmpty()))
-            }
-            while (wakeLogList.size > MAX_LOGS) wakeLogList.removeFirst()
-
-            signalLogList.lastOrNull()?.let {
+            val db = WakeLogDb(appContext)
+            database = db
+            runCatching { db.latestSignal() }.getOrNull()?.let {
+                lastSignalLogTime = it.time
                 if (lastSeenAt == 0L) {
                     lastSeenAt = it.time
                     lastRssi = it.rssi
                 }
             }
-            if (companionSeenAt == 0L) companionSeenAt = Prefs.companionLastSeenAt(appContext)
-            if (companionLostAt == 0L) companionLostAt = Prefs.companionLastLostAt(appContext)
-            wakeLogList.lastOrNull()?.let {
+            runCatching { db.latestWake() }.getOrNull()?.let {
                 if (lastWakeAt == 0L) {
                     lastWakeAt = it.time
                     lastWakeSuccess = it.success
                 }
             }
+            if (companionSeenAt == 0L) companionSeenAt = Prefs.companionLastSeenAt(appContext)
+            if (companionLostAt == 0L) companionLostAt = Prefs.companionLastLostAt(appContext)
         }
     }
 
     fun addSignalLog(context: Context, time: Long, rssi: Int) {
         load(context)
         val appContext = context.applicationContext
+        var write = false
         synchronized(this) {
             if (rssi > SIGNAL_LOG_STRONG_RSSI) {
                 if (strongSignalSince == 0L) strongSignalSince = time
@@ -96,20 +107,46 @@ object WakeState {
             val strongStable = strongSignalSince > 0L &&
                 time - strongSignalSince >= SIGNAL_LOG_STRONG_STABLE_MS
             val interval = if (strongStable) SIGNAL_LOG_STRONG_INTERVAL_MS else SIGNAL_LOG_INTERVAL_MS
-            val last = signalLogList.lastOrNull()
-            if (last == null || time - last.time >= interval) {
-                if (signalLogList.size >= MAX_LOGS) signalLogList.removeFirst()
-                signalLogList.addLast(SignalLog(time, rssi))
-                Prefs.setSignalLogsRaw(
-                    appContext,
-                    signalLogList.joinToString("\n") { "${it.time}|${it.rssi}" }
-                )
+            if (lastSignalLogTime == 0L || time - lastSignalLogTime >= interval) {
+                lastSignalLogTime = time
+                write = true
+            }
+        }
+        if (write) {
+            logRevision++
+            val db = database
+            if (db != null) {
+                ioExecutor.execute {
+                    runCatching { db.insertSignal(time, rssi) }.onFailure {
+                        AppLog.w(appContext, "signal log db insert failed", it)
+                    }
+                }
             }
         }
         AppLog.i(appContext, "signal rssi=$rssi")
     }
 
-    fun signalLogs(): List<SignalLog> = synchronized(this) { signalLogList.toList() }
+    fun loadSignalPage(
+        context: Context,
+        beforeId: Long?,
+        limit: Int,
+        onLoaded: (List<SignalLog>) -> Unit
+    ) {
+        load(context)
+        val appContext = context.applicationContext
+        val db = database
+        if (db == null) {
+            mainHandler.post { onLoaded(emptyList()) }
+            return
+        }
+        ioExecutor.execute {
+            val rows = runCatching { db.signalPage(beforeId, limit) }.getOrElse {
+                AppLog.w(appContext, "signal logs query failed", it)
+                emptyList()
+            }
+            mainHandler.post { onLoaded(rows) }
+        }
+    }
 
     /** 系统关联 appeared：单独记录，不污染首页的 BLE 信号时间与 RSSI。 */
     fun recordCompanionSeen(context: Context, time: Long) {
@@ -135,28 +172,54 @@ object WakeState {
     fun addWakeLog(
         context: Context,
         time: Long,
-        source: String,
+        kind: WakeKind,
+        trigger: WakeTrigger,
         success: Boolean,
-        result: String,
-        detail: String = ""
+        detail: String = "",
+        screenOn: Boolean
     ) {
         load(context)
         val appContext = context.applicationContext
-        synchronized(this) {
-            if (wakeLogList.size >= MAX_LOGS) wakeLogList.removeFirst()
-            wakeLogList.addLast(WakeLog(time, source, success, result, detail))
-            Prefs.setWakeLogsRaw(
-                appContext,
-                wakeLogList.joinToString("\n") {
-                    "${it.time}|${sanitize(it.source)}|${if (it.success) 1 else 0}|${sanitize(it.result)}|${sanitize(it.detail)}"
+        logRevision++
+        val db = database
+        if (db != null) {
+            ioExecutor.execute {
+                runCatching {
+                    db.insertWake(time, kind, trigger, success, detail, screenOn)
+                }.onFailure {
+                    AppLog.w(appContext, "wake log db insert failed", it)
                 }
-            )
+            }
         }
+        val result = if (success) "成功" else "失败"
         val extra = detail.takeIf { it.isNotBlank() }?.let { " detail=${sanitize(it)}" }.orEmpty()
-        AppLog.i(appContext, "wake source=${sanitize(source)} success=$success result=${sanitize(result)}$extra")
+        AppLog.i(
+            appContext,
+            "${kind.logName} source=${trigger.logName} success=$success result=$result$extra"
+        )
     }
 
-    fun wakeLogs(): List<WakeLog> = synchronized(this) { wakeLogList.toList() }
+    fun loadWakePage(
+        context: Context,
+        beforeId: Long?,
+        limit: Int,
+        onLoaded: (List<WakeLog>) -> Unit
+    ) {
+        load(context)
+        val appContext = context.applicationContext
+        val db = database
+        if (db == null) {
+            mainHandler.post { onLoaded(emptyList()) }
+            return
+        }
+        ioExecutor.execute {
+            val rows = runCatching { db.wakePage(beforeId, limit) }.getOrElse {
+                AppLog.w(appContext, "wake logs query failed", it)
+                emptyList()
+            }
+            mainHandler.post { onLoaded(rows) }
+        }
+    }
 
     private fun sanitize(value: String): String =
         value.replace('\n', ' ').replace('\r', ' ').replace('|', '｜').trim()

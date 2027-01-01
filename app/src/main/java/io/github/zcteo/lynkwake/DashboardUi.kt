@@ -47,17 +47,6 @@ class DashboardUi(private val context: Context) {
         ).apply { bottomMargin = context.resources.getDimensionPixelSize(R.dimen.card_spacing) })
     }
 
-    fun wakeLogItem(title: String, summary: String, success: Boolean): View =
-        inflate(R.layout.item_wake_log).apply {
-            val color = context.getColor(if (success) R.color.success else R.color.failure)
-            findViewById<View>(R.id.log_dot).backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-            findViewById<TextView>(R.id.log_title).apply {
-                text = title
-                setTextColor(color)
-            }
-            findViewById<TextView>(R.id.log_summary).text = summary
-        }
-
     fun showDialog(
         title: String,
         message: String = "",

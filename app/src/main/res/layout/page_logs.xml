@@ -1,8 +1,9 @@
 <LinearLayout
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="match_parent"
     android:orientation="vertical"
-    xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
     <io.github.zcteo.lynkwake.DashboardEntry
         android:id="@+id/manual_wake_entry"
         style="@style/EntryCard"
@@ -10,8 +11,24 @@
         app:entryIcon="@drawable/ic_service"
         app:entryArrow="false"
         app:entrySummary="@string/manual_wake_summary"/>
-    <LinearLayout
-        android:id="@+id/log_list"
-        style="@style/PageColumn"
-        android:layout_marginBottom="8dp"/>
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginBottom="@dimen/card_spacing">
+        <ListView
+            android:id="@+id/log_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:listSelector="@android:color/transparent"
+            android:scrollbars="none"
+            android:clipToPadding="false"
+            android:paddingBottom="16dp"/>
+        <io.github.zcteo.lynkwake.DashboardSection
+            android:id="@+id/log_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"/>
+    </FrameLayout>
 </LinearLayout>

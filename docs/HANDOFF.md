@@ -14,13 +14,13 @@
 - 2026-12-29 20:32 车边实测：息屏自动唤醒收到广播（`rssi=-92`）但 `bindService 返回 false`，重试 6 次失败；系统 `usagestats` 在同时段没有领克 `MiuiService` 的 `FOREGROUND_SERVICE_START` 记录；亮屏后手动/自动唤醒均成功（08:52、20:33、21:06）。判断为 ColorOS 在息屏状态下拦截本应用启动/绑定领克服务（`OplusAppStartupManager`），与扫描无关。
 - 真机环境：OPPO `PHY110` / Android 17，领克 App `4.3.3`。当前 release 已覆盖安装（`0.3.3_621080f_261229`）；debug 仅用于 CDM 模拟验证，验证后已恢复其原 prefs 并强制停止。
 - 2026-12-31 本轮改动：已通过 `:app:assembleDebug` + `:app:lintDebug`；debug 覆盖安装到 OPPO PHY110 验证「数字钥匙」页第一项只读、第二项可点击（已有钥匙显示“未关联 · 点击关联当前数字钥匙”），日志文件正常写入服务/扫描/卡片/主机事件。2027-01-01 起系统关联改为仅手动发起、未选择当前数字钥匙时不可点击，并严格按当前钥匙名称过滤/校验。**严格自动锁车与真实车边链路尚未在实车验证。**
+- 记录持久化已迁移到 SQLite `lynkwake.db`（`signal_logs` / `wake_logs` 各最多 10000 条，按主键裁剪）且不迁移旧 `SharedPreferences` 记录；记录页改为独立全高 `ListView`，首次查询 50 条、滚动接近底部按主键游标加载下一页；扫描记录卡片单行显示 `yyyy-MM-dd HH:mm:ss · 信号强度`，唤醒记录标题为成功/失败或锁车成功/失败，摘要为 `时间 · 应用扫描/系统关联/手动 · 亮屏/息屏`。已在 OPPO PHY110 / Android 17 debug 包完成 SQLite 裁剪/分页、空状态、实时刷新及 10000 条压测（首屏约 54ms，全部 1 万条分页加载时列表仅保留约 8 个 View），并已恢复 debug 原始数据。
 - **当前代码未完成实车接近解锁/远离上锁回归，未在实车验证完整链路。** 安装成功不等于扫描、唤醒或解锁已验证。
 
 ## 维护注意
 
 - 页面与共用布局在 `res/layout`，文案在 `strings.xml` / `strings_help.xml`，固定颜色在 `values/colors.xml`，状态色在 `res/color`，样式及共享语义尺寸集中在 `appearance.xml`；自定义控件改动后先构建、同步项目再检查预览。
 - 卡片界面与后台监听复用同一个 Host/View；重复确认同一绑定 ID 必须幂等，避免预览停在旧视图。
-- 保留四字段旧唤醒日志读取及 `WakeLog.result` 回退显示，旧记录可能只有该字段保存失败原因。
 - `monitoring` 只有保存为 `true` 才恢复检测；`tileAdded` 仍需区分未记录与明确未添加。
 - OPPO 冷启动唤醒需用户在系统「关联启动」放行**领克**；电池优化豁免与「完全允许后台行为」是独立设置。实测息屏状态下 ColorOS 仍会拦截本应用启动/绑定领克服务（`bindService 返回 false`、无 `MiuiService` 启动记录），亮屏时正常。
 - CompanionDeviceManager 关联要求系统支持 `android.software.companion_device_setup`（本机 Android 17 支持）；设备需已与手机配对以便系统解析 RPA；取消关联/卸载后 `ensureObserving` 会清理本地记录；`onDevicePresenceEvent` 与旧回调可能同发，`handleAppeared`/`handleDisappeared` 内有 2 秒去重。系统关联只允许对应第一项钥匙，旧关联与第一项不一致时会被替换。

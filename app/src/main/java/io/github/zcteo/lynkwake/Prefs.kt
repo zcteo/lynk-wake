@@ -16,8 +16,6 @@ object Prefs {
     private const val KEY_AUTOSTART_CONFIRMED = "autostart_confirmed"
     private const val KEY_RECENTS_LOCK_CONFIRMED = "recents_lock_confirmed"
     private const val KEY_TILE_ADDED = "tile_added"
-    private const val KEY_SIGNAL_LOGS = "signal_logs"
-    private const val KEY_WAKE_LOGS = "wake_logs"
     private const val KEY_WIDGET_ID = "widget_id"
     private const val KEY_DEPARTURE_LOCK = "departure_lock"
     private const val KEY_PAUSE_ON_UNLOCK = "pause_on_unlock"
@@ -114,13 +112,6 @@ object Prefs {
         prefs(context).edit().putBoolean(KEY_TILE_ADDED, added).apply()
     }
 
-    fun signalLogsRaw(context: Context): String =
-        prefs(context).getString(KEY_SIGNAL_LOGS, "").orEmpty()
-
-    fun setSignalLogsRaw(context: Context, value: String) {
-        prefs(context).edit().putString(KEY_SIGNAL_LOGS, value).apply()
-    }
-
     fun widgetId(context: Context): Int =
         prefs(context).getInt(KEY_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
 
@@ -190,12 +181,5 @@ object Prefs {
             .remove(KEY_COMPANION_LAST_SEEN_AT)
             .remove(KEY_COMPANION_LAST_LOST_AT)
             .apply()
-    }
-
-    fun wakeLogsRaw(context: Context): String =
-        prefs(context).getString(KEY_WAKE_LOGS, "").orEmpty()
-
-    fun setWakeLogsRaw(context: Context, value: String) {
-        prefs(context).edit().putString(KEY_WAKE_LOGS, value).apply()
     }
 }

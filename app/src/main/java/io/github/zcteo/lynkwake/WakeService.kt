@@ -481,7 +481,7 @@ class WakeService : Service() {
             inheritCompanionEvidence()
             scheduleSignalLostCheck()
         }
-        wakeOfficialApp(0, R.string.wake_source_auto_scan)
+        wakeOfficialApp(0, WakeState.WakeTrigger.SCAN)
     }
 
     /** CompanionDeviceManager 报设备出现：与扫描命中走同一套冷却/唤醒逻辑。 */
@@ -513,7 +513,7 @@ class WakeService : Service() {
             inheritCompanionEvidence()
             scheduleSignalLostCheck()
         }
-        wakeOfficialApp(0, R.string.wake_source_companion)
+        wakeOfficialApp(0, WakeState.WakeTrigger.COMPANION)
     }
 
     private fun onCompanionLost() {
@@ -523,15 +523,15 @@ class WakeService : Service() {
         scheduleSignalLostCheck()
     }
 
-    private fun wakeOfficialApp(retryCount: Int, sourceRes: Int) {
+    private fun wakeOfficialApp(retryCount: Int, trigger: WakeState.WakeTrigger) {
         if (!WakeState.running) return
         val diagnostics = getString(R.string.wake_service_diagnostic,
             getString(if (inForeground) R.string.service_foreground else R.string.service_background))
-        WakeLauncher.wake(this, getString(sourceRes), diagnostics) { success, _ ->
+        WakeLauncher.wake(this, trigger, diagnostics) { success, _ ->
             if (!WakeState.running) return@wake
             if (!success && retryCount < WAKE_MAX_RETRIES) {
-                logW("wake failed source=${getString(sourceRes)} retry ${retryCount + 1}")
-                handler.postDelayed({ wakeOfficialApp(retryCount + 1, sourceRes) }, WAKE_RETRY_DELAY_MS)
+                logW("wake failed source=${trigger.logName} retry ${retryCount + 1}")
+                handler.postDelayed({ wakeOfficialApp(retryCount + 1, trigger) }, WAKE_RETRY_DELAY_MS)
             }
         }
     }
@@ -896,41 +896,23 @@ class WakeService : Service() {
             return
         }
         val fromCompanion = KeyCompanionManager.isObserving(this)
-        val sourceRes = if (fromCompanion) {
-            R.string.wake_source_departure_lock_companion
-        } else {
-            R.string.wake_source_departure_lock_scan
-        }
-        val sourceDetail = getString(
-            if (fromCompanion) R.string.signal_source_companion else R.string.signal_source_scan
-        )
+        val trigger = if (fromCompanion) WakeState.WakeTrigger.COMPANION else WakeState.WakeTrigger.SCAN
         departureLockInFlight = true
-        logI("departure lock: signal lost while unlocked source=${if (fromCompanion) "companion" else "scan"}, clicking card lock")
+        val screenOn = getSystemService(PowerManager::class.java)?.isInteractive == true
+        logI("departure lock: signal lost while unlocked source=${trigger.logName}, clicking card lock")
         LynkCardMonitor.requestLock(this) { result, detail ->
             handler.post {
                 departureLockInFlight = false
                 if (!WakeState.running) return@post
                 val success = result == LynkCardMonitor.LockRequestResult.LOCKED
-                val source = getString(sourceRes)
-                val resultText = getString(
-                    R.string.wake_result,
-                    source,
-                    getString(if (success) R.string.result_success else R.string.result_failure)
-                )
-                val detailText = if (success) {
-                    sourceDetail
-                } else if (detail.isBlank()) {
-                    sourceDetail
-                } else {
-                    "$detail；$sourceDetail"
-                }
                 WakeState.addWakeLog(
                     this@WakeService,
                     System.currentTimeMillis(),
-                    source,
+                    WakeState.WakeKind.DEPARTURE_LOCK,
+                    trigger,
                     success,
-                    resultText,
-                    detailText
+                    detail,
+                    screenOn
                 )
                 logI("departure lock result=$result source=${if (fromCompanion) "companion" else "scan"} detail=$detail")
                 if (!success && cardPausedForUnlock) {

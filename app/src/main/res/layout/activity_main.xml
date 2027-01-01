@@ -34,19 +34,33 @@
             style="@style/DashboardText"
             android:textSize="22sp"/>
     </LinearLayout>
-    <ScrollView
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:fillViewport="true"
-        android:scrollbars="none">
-        <FrameLayout
-            android:id="@+id/page_content"
+        android:layout_weight="1">
+        <ScrollView
+            android:id="@+id/page_scroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:scrollbars="none">
+            <FrameLayout
+                android:id="@+id/page_content"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="16dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="24dp"/>
+        </ScrollView>
+        <FrameLayout
+            android:id="@+id/page_full"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:paddingStart="16dp"
             android:paddingTop="4dp"
             android:paddingEnd="16dp"
-            android:paddingBottom="24dp"/>
-    </ScrollView>
+            android:paddingBottom="24dp"
+            android:visibility="gone"/>
+    </FrameLayout>
 </LinearLayout>

@@ -22,12 +22,13 @@ object WakeLauncher {
      */
     fun wake(
         context: Context,
-        source: String,
+        trigger: WakeState.WakeTrigger,
         diagnostics: String = "",
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
         val appContext = context.applicationContext
-        val environment = environmentText(appContext, diagnostics)
+        val screenOn = appContext.getSystemService(PowerManager::class.java)?.isInteractive == true
+        val environment = environmentText(appContext, diagnostics, screenOn)
         val intent = Intent(ACTION_WAKE).setPackage(PACKAGE_LYNK)
         var startError: String? = null
         try {
@@ -43,31 +44,39 @@ object WakeLauncher {
                 ).joinToString("；")
                 finishResult(
                     appContext,
-                    source,
+                    trigger,
                     success = false,
                     detail = appendEnvironment(reason, environment),
+                    screenOn = screenOn,
                     onResult = onResult
                 )
                 return
             }
         }
-        probeService(appContext, intent, source, startError, environment, onResult)
+        probeService(appContext, intent, trigger, startError, environment, screenOn, onResult)
     }
 
     private fun finishResult(
         context: Context,
-        source: String,
+        trigger: WakeState.WakeTrigger,
         success: Boolean,
         detail: String,
+        screenOn: Boolean,
         onResult: ((Boolean, String) -> Unit)?
     ) {
         val message = context.getString(if (success) R.string.wake_success else R.string.wake_failure)
         val now = System.currentTimeMillis()
-        val result = context.getString(R.string.wake_result, source,
-            context.getString(if (success) R.string.result_success else R.string.result_failure))
         WakeState.lastWakeAt = now
         WakeState.lastWakeSuccess = success
-        WakeState.addWakeLog(context, now, source, success, result, detail)
+        WakeState.addWakeLog(
+            context,
+            now,
+            WakeState.WakeKind.WAKE,
+            trigger,
+            success,
+            detail,
+            screenOn
+        )
         onResult?.invoke(success, message)
     }
 
@@ -79,9 +88,10 @@ object WakeLauncher {
     private fun probeService(
         context: Context,
         intent: Intent,
-        source: String,
+        trigger: WakeState.WakeTrigger,
         startError: String?,
         environment: String,
+        screenOn: Boolean,
         onResult: ((Boolean, String) -> Unit)?
     ) {
         val handler = Handler(Looper.getMainLooper())
@@ -97,16 +107,17 @@ object WakeLauncher {
             } catch (_: Exception) {
             }
             if (success) {
-                finishResult(context, source, true, "", onResult)
+                finishResult(context, trigger, true, "", screenOn, onResult)
             } else {
                 val reason = listOfNotNull(startError, probeError)
                     .joinToString("；")
                     .ifBlank { context.getString(R.string.wake_unknown_error) }
                 finishResult(
                     context,
-                    source,
+                    trigger,
                     success = false,
                     detail = appendEnvironment(reason, environment),
+                    screenOn = screenOn,
                     onResult = onResult
                 )
             }
@@ -143,10 +154,9 @@ object WakeLauncher {
         handler.postDelayed({ finish(false, context.getString(R.string.wake_probe_timeout)) }, CONFIRM_TIMEOUT_MS)
     }
 
-    private fun environmentText(context: Context, diagnostics: String): String {
-        val power = context.getSystemService(PowerManager::class.java)
+    private fun environmentText(context: Context, diagnostics: String, screenOn: Boolean): String {
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        val screen = if (power?.isInteractive == true) context.getString(R.string.screen_on) else context.getString(R.string.screen_off)
+        val screen = context.getString(if (screenOn) R.string.screen_on else R.string.screen_off)
         val keyguardState = when (keyguard?.isKeyguardLocked) {
             true -> context.getString(R.string.screen_locked)
             false -> context.getString(R.string.screen_unlocked)

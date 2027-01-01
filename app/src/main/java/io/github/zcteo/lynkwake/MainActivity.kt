@@ -37,8 +37,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
+import android.widget.AbsListView
 import android.widget.FrameLayout
-import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
@@ -78,7 +79,14 @@ class MainActivity : Activity() {
     private lateinit var departureLockCheck: DashboardSwitch
     private var departureLockRow: View? = null
     private lateinit var pauseWakeCheck: DashboardSwitch
-    private lateinit var logList: LinearLayout
+    private lateinit var logListView: ListView
+    private var signalLogAdapter: SignalLogAdapter? = null
+    private var wakeLogAdapter: WakeLogAdapter? = null
+    private var logDisplayedRevision = -1L
+    private var logLoading = false
+    private var logHasMore = false
+    private var logLoadGeneration = 0
+    private val logTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
     private lateinit var hostDeviceView: TextView
     private lateinit var scanResultsPanel: View
     private lateinit var scanResultsContainer: RadioGroup
@@ -86,7 +94,6 @@ class MainActivity : Activity() {
     private var scanEmptyNotice = false
     private var shownCardView: View? = null
     private var pendingWidgetBindId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
-    private var displayedLogs: List<*>? = null
     private var currentPage = Page.HOME
     private val backCallback = if (Build.VERSION.SDK_INT >= 33) {
         OnBackInvokedCallback { showPage(Page.HOME) }
@@ -228,7 +235,10 @@ class MainActivity : Activity() {
             visibility = if (page == Page.HOME) View.GONE else View.VISIBLE
             setOnClickListener { showPage(Page.HOME) }
         }
-        pageContent = findViewById(R.id.page_content)
+        val logPage = page == Page.SIGNAL_LOGS || page == Page.WAKE_LOGS
+        findViewById<View>(R.id.page_scroll).visibility = if (logPage) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.page_full).visibility = if (logPage) View.VISIBLE else View.GONE
+        pageContent = findViewById(if (logPage) R.id.page_full else R.id.page_content)
         val layout = when (page) {
             Page.HOME -> R.layout.page_home
             Page.KEY -> R.layout.page_key
@@ -337,14 +347,43 @@ class MainActivity : Activity() {
     }
 
     private fun bindLogPage() {
+        val signals = currentPage == Page.SIGNAL_LOGS
+        val wakePage = currentPage == Page.WAKE_LOGS
         entry(R.id.manual_wake_entry) {
-            WakeLauncher.wake(this, getString(R.string.wake_source_manual)) { _, message ->
+            WakeLauncher.wake(this, WakeState.WakeTrigger.MANUAL) { _, message ->
                 toast(message)
                 refreshUi()
             }
-        }.visibility = if (currentPage == Page.WAKE_LOGS) View.VISIBLE else View.GONE
-        logList = findViewById(R.id.log_list)
-        displayedLogs = null
+        }.visibility = if (wakePage) View.VISIBLE else View.GONE
+        logLoadGeneration++
+        logLoading = false
+        logHasMore = false
+        logDisplayedRevision = -1L
+        signalLogAdapter = if (signals) SignalLogAdapter(this) else null
+        wakeLogAdapter = if (wakePage) WakeLogAdapter(this) { wakeLogDisplay(it) } else null
+        logListView = findViewById(R.id.log_list)
+        val empty = findViewById<DashboardSection>(R.id.log_empty).apply {
+            title.text = getString(R.string.empty_logs)
+            body.text = getString(if (signals) R.string.signal_logs_empty_body else R.string.wake_logs_empty_body)
+        }
+        logListView.emptyView = empty
+        logListView.adapter = signalLogAdapter ?: wakeLogAdapter
+        logListView.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) = Unit
+
+            override fun onScroll(
+                view: AbsListView,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                if (totalItemCount > 0 && !logLoading && logHasMore &&
+                    firstVisibleItem + visibleItemCount >= totalItemCount - LOG_PRELOAD_THRESHOLD
+                ) {
+                    loadMoreLogs()
+                }
+            }
+        })
     }
 
     private fun bindKeepAlivePage() {
@@ -1305,54 +1344,87 @@ class MainActivity : Activity() {
     }
 
     private fun refreshLogPage() {
+        if (currentPage != Page.SIGNAL_LOGS && currentPage != Page.WAKE_LOGS) return
+        if (WakeState.logRevision == logDisplayedRevision) return
+        if (logAdapterCount() == 0 || isLogListAtTop()) reloadLogs()
+    }
+
+    private fun isLogListAtTop(): Boolean {
+        if (logListView.childCount == 0) return true
+        return logListView.firstVisiblePosition == 0 &&
+            logListView.getChildAt(0).top >= logListView.paddingTop
+    }
+
+    private fun logAdapterCount(): Int =
+        if (currentPage == Page.SIGNAL_LOGS) signalLogAdapter?.count ?: 0 else wakeLogAdapter?.count ?: 0
+
+    private fun reloadLogs() {
         val signals = currentPage == Page.SIGNAL_LOGS
-        val logs = if (signals) WakeState.signalLogs() else WakeState.wakeLogs()
-        if (displayedLogs == logs) return
-        displayedLogs = logs
-        logList.removeAllViews()
-        if (logs.isEmpty()) {
-            ui.section(logList, getString(R.string.empty_logs), if (signals) getString(R.string.signal_logs_empty_body) else getString(R.string.wake_logs_empty_body))
-            return
-        }
-        val format = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        if (!signals && currentPage != Page.WAKE_LOGS) return
+        val generation = ++logLoadGeneration
+        logLoading = true
+        logHasMore = false
+        logDisplayedRevision = WakeState.logRevision
         if (signals) {
-            WakeState.signalLogs().asReversed().forEach { log ->
-                ui.add(logList, ui.entry(getString(R.string.signal_strength, log.rssi), format.format(Date(log.time)), R.drawable.ic_scan).view)
+            WakeState.loadSignalPage(this, null, LOG_PAGE_SIZE) { rows ->
+                if (generation != logLoadGeneration || currentPage != Page.SIGNAL_LOGS) return@loadSignalPage
+                signalLogAdapter?.replace(rows)
+                logLoading = false
+                logHasMore = rows.size >= LOG_PAGE_SIZE
             }
         } else {
-            val departureSource = getString(R.string.wake_source_departure_lock)
-            WakeState.wakeLogs().asReversed().forEach { log ->
-                val result = if (log.success) getString(R.string.result_success) else getString(R.string.result_failure)
-                val isDepartureLock = log.source.startsWith(departureSource)
-                val departureLockSuccess = isDepartureLock && log.success
-                val time = format.format(Date(log.time))
-                val summary = if (isDepartureLock) {
-                    getString(R.string.departure_lock_log_summary, time, log.source)
-                } else {
-                    getString(R.string.wake_log_summary, time, log.source)
-                }
-                val title = when {
-                    departureLockSuccess -> getString(R.string.departure_lock_success_title)
-                    isDepartureLock -> getString(R.string.departure_lock_log_title, result)
-                    else -> getString(R.string.wake_log_title, result)
-                }
-                val detail = if (departureLockSuccess) {
-                    val companion = getString(R.string.wake_source_departure_lock_companion)
-                    getString(
-                        if (log.source == companion) R.string.signal_source_companion else R.string.signal_source_scan
-                    )
-                } else {
-                    log.detail.ifBlank {
-                        log.result.takeUnless { it.isBlank() || it == "${log.source}：$result" }.orEmpty()
-                    }
-                }
-                logList.addView(ui.wakeLogItem(
-                    title,
-                    if (detail.isBlank()) summary else "$summary\n$detail",
-                    log.success
-                ))
+            WakeState.loadWakePage(this, null, LOG_PAGE_SIZE) { rows ->
+                if (generation != logLoadGeneration || currentPage != Page.WAKE_LOGS) return@loadWakePage
+                wakeLogAdapter?.replace(rows)
+                logLoading = false
+                logHasMore = rows.size >= LOG_PAGE_SIZE
             }
         }
+    }
+
+    private fun loadMoreLogs() {
+        if (logLoading || !logHasMore) return
+        val signals = currentPage == Page.SIGNAL_LOGS
+        val beforeId = if (signals) signalLogAdapter?.lastId() else wakeLogAdapter?.lastId()
+        if (beforeId == null) return
+        val generation = logLoadGeneration
+        logLoading = true
+        if (signals) {
+            WakeState.loadSignalPage(this, beforeId, LOG_PAGE_SIZE) { rows ->
+                if (generation != logLoadGeneration || currentPage != Page.SIGNAL_LOGS) return@loadSignalPage
+                signalLogAdapter?.append(rows)
+                logLoading = false
+                logHasMore = rows.size >= LOG_PAGE_SIZE
+            }
+        } else {
+            WakeState.loadWakePage(this, beforeId, LOG_PAGE_SIZE) { rows ->
+                if (generation != logLoadGeneration || currentPage != Page.WAKE_LOGS) return@loadWakePage
+                wakeLogAdapter?.append(rows)
+                logLoading = false
+                logHasMore = rows.size >= LOG_PAGE_SIZE
+            }
+        }
+    }
+
+    private fun wakeLogDisplay(log: WakeState.WakeLog): WakeLogDisplay {
+        val result = getString(if (log.success) R.string.result_success else R.string.result_failure)
+        val title = when {
+            log.kind == WakeState.WakeKind.DEPARTURE_LOCK && log.success ->
+                getString(R.string.departure_lock_success_title)
+            log.kind == WakeState.WakeKind.DEPARTURE_LOCK ->
+                getString(R.string.departure_lock_log_title, result)
+            else -> getString(R.string.wake_log_title, result)
+        }
+        val source = getString(when (log.trigger) {
+            WakeState.WakeTrigger.SCAN -> R.string.wake_trigger_scan
+            WakeState.WakeTrigger.COMPANION -> R.string.wake_trigger_companion
+            WakeState.WakeTrigger.MANUAL -> R.string.wake_trigger_manual
+        })
+        val screen = getString(if (log.screenOn) R.string.screen_on else R.string.screen_off)
+        val time = logTimeFormat.format(Date(log.time))
+        val summary = listOf(time, source, screen).joinToString(" · ")
+        val text = if (log.detail.isBlank()) summary else "$summary\n${log.detail}"
+        return WakeLogDisplay(title, text, log.success)
     }
 
     private fun formatRelativeTime(elapsedMs: Long): String {
@@ -1546,6 +1618,8 @@ class MainActivity : Activity() {
         private const val REQ_PERMISSIONS = 100
         private const val REQUEST_BIND_WIDGET = 4101
         private const val SELECTION_SCAN_MS = 10_000L
+        private const val LOG_PAGE_SIZE = 50
+        private const val LOG_PRELOAD_THRESHOLD = 5
         private val VEHICLE_NAME = Regex("^Lynk&CoVehicle[0-9]+$", RegexOption.IGNORE_CASE)
     }
 }

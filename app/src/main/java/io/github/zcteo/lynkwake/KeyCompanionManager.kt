@@ -551,7 +551,7 @@ object KeyCompanionManager {
             return
         }
         AppLog.i(app, "wake triggered by companion (service not running)")
-        WakeLauncher.wake(app, app.getString(R.string.wake_source_companion), app.getString(R.string.companion_wake_diagnostic))
+        WakeLauncher.wake(app, WakeState.WakeTrigger.COMPANION, app.getString(R.string.companion_wake_diagnostic))
     }
 
     /** 系统回调：数字钥匙消失。仅记录 BLE 消失并通知服务，BT 断开不调用这里。 */
