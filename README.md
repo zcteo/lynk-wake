@@ -20,7 +20,7 @@
 
 1. 按车机名称（如 `Lynk&CoVehicle123`）+ 最近地址做低功耗 BLE 广播扫描；
 2. 发现车机广播后，调用 `startForegroundService` 启动上述 `MiuiService`；
-3. 唤醒后暂停扫描 2 分钟（`WAKE_COOLDOWN_MS`），之后继续等待下一次信号；
+3. 唤醒后 2 分钟内不重复触发唤醒（`WAKE_COOLDOWN_MS`），期间 BLE 扫描持续进行；
 4. 可选：托管领克官方中型卡片，比对车锁图标/描述得到「已解锁 / 已锁定」；检测到已解锁时暂停自动唤醒，直到卡片显示已锁定或数字钥匙信号持续 1 分钟消失。默认只读；开启「自动锁车」后，信号从有到无且卡片仍显示已解锁时会自动点击卡片锁定按钮。
 
 ## 使用
@@ -68,15 +68,15 @@
 
 ## 关键参数
 
-- `WakeService.WAKE_COOLDOWN_MS = 120_000L`：唤醒后暂停扫描 2 分钟，降低耗电和重复唤醒；
+- `WakeService.WAKE_COOLDOWN_MS = 120_000L`：唤醒后 2 分钟内不重复触发唤醒（扫描不暂停）；
 - `WakeService.UNLOCK_SIGNAL_LOST_MS = 60_000L`：车辆已解锁暂停唤醒期间，数字钥匙信号持续 1 分钟消失后恢复自动唤醒；
 - `WakeService.DEPARTURE_SIGNAL_LOST_MS = 10_000L`：开启「自动锁车」且卡片仍已解锁时，数字钥匙信号从有到无持续 10 秒后先尝试点击官方卡片锁定按钮（`LynkCardMonitor` 等待确认与锁定结果最多 15 秒）；已建立系统关联时严格等待系统关联的 BLE 消失事件，再确认 10 秒无任何出现信号；`COMPANION_LOST_FRESH_MS = 120_000L` 用于冷启动时过滤过期的系统关联消失事件；
-- `WakeService.WAKE_RETRY_DELAY_MS = 1_000L` / `WAKE_MAX_RETRIES = 5`：后台自动唤醒失败后等待 1 秒再发起下一次独立唤醒，最多重试 5 次；唤醒成功仍暂停扫描 2 分钟；
+- `WakeService.WAKE_RETRY_DELAY_MS = 1_000L` / `WAKE_MAX_RETRIES = 5`：后台自动唤醒失败后等待 1 秒再发起下一次独立唤醒，最多重试 5 次；2 分钟内不重复触发自动唤醒，扫描持续进行；
 - 每次独立唤醒无论成功或失败都会单独持久化为一条唤醒记录：成功只显示成功；失败记录原因（启动异常、`bindService` 返回/异常、绑定中断或 5 秒探测超时）以及屏幕/锁屏、`WakeService` 前台状态、悬浮窗类型等上下文；
 - 后台扫描：PendingIntent 版 `BluetoothLeScanner.startScan(filters, settings, PendingIntent)`（`SCAN_MODE_BALANCED`），结果/错误通过动态注册的 `RECEIVER_NOT_EXPORTED` 广播接收（ColorOS 息屏下回调式扫描会被挂起）；车机选择页临时用 `SCAN_MODE_LOW_LATENCY` 扫 10 秒；
 - 保存车机名称（如 `Lynk&CoVehicle123`）+ 最近地址；后台扫描优先按名称过滤，同时保留地址过滤，以兼容蓝牙地址轮换；
 - 仅扫描广播，不发起 GATT 连接。
-- 运行日志：`AppLog` 同时写 logcat 和 `/sdcard/Android/data/<包名>/files/lynkwake.log`（超过 512 KB 轮转 `.1`），可用 `adb shell cat` / `adb pull` 查看；唤醒和自动锁车记录会标明来源是「应用扫描」还是「系统关联」，日志文件记录跳过/失败原因（监控关闭、冷却、主机连接、暂停、未关联等）。
+- 运行日志：`AppLog` 同时写 logcat 和 `/sdcard/Android/data/<包名>/files/lynkwake.log`（超过 1 MB 轮转 `.1`），可用 `adb shell cat` / `adb pull` 查看；扫描记录默认至少间隔 5 秒记录一次，信号持续高于 -70 dBm 时改为至少间隔 10 秒；唤醒和自动锁车记录会标明来源是「应用扫描」还是「系统关联」，日志文件记录跳过/失败原因（监控关闭、冷却、主机连接、暂停、未关联等）。
 
 ## 构建
 

@@ -146,7 +146,7 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 
 ### 6.6 运行日志
 
-- `AppLog`：同时写 logcat（TAG `LynkWake`）和外部应用私有目录的滚动文件 `lynkwake.log`（`getExternalFilesDir(null)`，取不到时回退 `filesDir`），路径 `/sdcard/Android/data/<包名>/files/lynkwake.log`；超过 512 KB 轮转一份 `.1`（覆盖旧 `.1`）。
+- `AppLog`：同时写 logcat（TAG `LynkWake`）和外部应用私有目录的滚动文件 `lynkwake.log`（`getExternalFilesDir(null)`，取不到时回退 `filesDir`），路径 `/sdcard/Android/data/<包名>/files/lynkwake.log`；超过 1 MB 轮转一份 `.1`（覆盖旧 `.1`）。
 - 记录内容：服务启动/停止、屏幕亮灭、FGS 提升/撤销（及失败）、蓝牙开关、扫描开始/停止/失败及跳过原因、收到广播（`signal rssi=`）、系统关联 associated/observing/appeared/disappeared、触发唤醒与跳过原因、唤醒记录（`wake ...`，来源区分应用扫描/系统关联）、主机蓝牙连接与 profile 查询、卡片锁态变化与自动锁车动作（来源区分应用扫描/系统关联）等；唤醒记录和自动锁车记录同样显示来源。
 - 查看：`adb shell cat /sdcard/Android/data/<包名>/files/lynkwake.log`，或 `adb pull`；debug 包可用 `run-as` 读取。
 - 日志文件同样不得写入设备地址、VIN 等敏感信息。
@@ -164,8 +164,8 @@ adb shell am start -W -n io.github.zcteo.lynkwake.debug/io.github.zcteo.lynkwake
 | `KeepAliveOverlay.kt` / `KeepAliveA11yService.kt` | 1×1 透明悬浮窗保活（无障碍 overlay 优先，不读屏） |
 | `BootReceiver.kt` / `WakeTileService.kt` | 开机恢复（仅 `monitoring == true`）/ 快捷设置磁贴 |
 | `Prefs.kt` | `car_name`、`car_address`、`host_name`、`host_address`、`monitoring`、`widget_id`、`pause_on_unlock`、`departure_lock`、`exclude_from_recents`、系统关联 id/地址/名称/出现与消失时间、保活确认/磁贴/日志 |
-| `WakeState.kt` | 运行/暂停/主机连接状态、BLE 最近信号与系统关联出现/消失时间、最近唤醒结果、最近 100 条日志持久化 |
-| `AppLog.kt` | 运行日志同时写 logcat 与 `lynkwake.log` 文件（512 KB 轮转 `.1`） |
+| `WakeState.kt` | 运行/暂停/主机连接状态、BLE 最近信号与系统关联出现/消失时间、最近唤醒结果、最近 100 条日志持久化（扫描记录默认间隔 5 秒，信号持续高于 -70 dBm 时 10 秒） |
+| `AppLog.kt` | 运行日志同时写 logcat 与 `lynkwake.log` 文件（1 MB 轮转 `.1`） |
 | `.github/workflows/release.yml` | tag 触发自动发布 |
 
 ## 8. 常用 adb 验证命令

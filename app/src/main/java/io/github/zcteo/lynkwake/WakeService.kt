@@ -39,7 +39,6 @@ class WakeService : Service() {
     private var scanPendingIntent: PendingIntent? = null
     private var scanResultReceiverRegistered = false
     private var scanning = false
-    private var pauseUntil = 0L
     private var lastWakeElapsed = Long.MIN_VALUE
     private var receiverRegistered = false
     private var inForeground = false
@@ -60,19 +59,6 @@ class WakeService : Service() {
     private fun logI(message: String) = AppLog.i(this, message)
     private fun logW(message: String) = AppLog.w(this, message)
     private fun logW(message: String, throwable: Throwable) = AppLog.w(this, message, throwable)
-
-    private val resumeScan = object : Runnable {
-        override fun run() {
-            if (!WakeState.running) return
-            val remaining = pauseUntil - SystemClock.elapsedRealtime()
-            if (remaining > 0L) {
-                handler.postDelayed(this, remaining)
-            } else {
-                syncForegroundState()
-                startScan()
-            }
-        }
-    }
 
     private val scanRefresh = object : Runnable {
         override fun run() {
@@ -335,12 +321,6 @@ class WakeService : Service() {
     private fun scheduleScan() {
         if (!WakeState.running || scanning) return
         if (Prefs.name(this).isEmpty() && Prefs.address(this).isEmpty()) return
-        val remaining = pauseUntil - SystemClock.elapsedRealtime()
-        if (remaining > 0L) {
-            handler.removeCallbacks(resumeScan)
-            handler.postDelayed(resumeScan, remaining)
-            return
-        }
         startScan()
     }
 
@@ -492,11 +472,7 @@ class WakeService : Service() {
         }
 
         lastWakeElapsed = now
-        pauseUntil = now + WakeState.WAKE_COOLDOWN_MS
         logI("wake triggered source=scan rssi=${result.rssi}")
-        stopScan()
-        handler.removeCallbacks(resumeScan)
-        handler.postDelayed(resumeScan, WakeState.WAKE_COOLDOWN_MS)
         if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
             cardPausedForUnlock = true
             pausedSignalSeen = false
@@ -508,7 +484,7 @@ class WakeService : Service() {
         wakeOfficialApp(0, R.string.wake_source_auto_scan)
     }
 
-    /** CompanionDeviceManager 报设备出现：与扫描命中走同一套暂停/冷却/唤醒逻辑。 */
+    /** CompanionDeviceManager 报设备出现：与扫描命中走同一套冷却/唤醒逻辑。 */
     private fun onCompanionSeen() {
         if (!WakeState.running) return
         val wallNow = System.currentTimeMillis()
@@ -528,11 +504,7 @@ class WakeService : Service() {
             return
         }
         lastWakeElapsed = now
-        pauseUntil = now + WakeState.WAKE_COOLDOWN_MS
         logI("wake triggered source=companion")
-        stopScan()
-        handler.removeCallbacks(resumeScan)
-        handler.postDelayed(resumeScan, WakeState.WAKE_COOLDOWN_MS)
         if (LynkCardMonitor.currentState == LynkCardMonitor.LockState.UNLOCKED) {
             cardPausedForUnlock = true
             pausedSignalSeen = false
@@ -658,7 +630,6 @@ class WakeService : Service() {
             } catch (_: Exception) {
             }
         }
-        handler.removeCallbacks(resumeScan)
         handler.removeCallbacks(scanRefresh)
         // 不在这里移除 signalLostCheck：系统关联消失后的自动锁车计时不能因扫描停止而丢失。
     }

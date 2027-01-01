@@ -14,7 +14,7 @@ import java.util.Locale
 object AppLog {
     private const val TAG = "LynkWake"
     private const val FILE_NAME = "lynkwake.log"
-    private const val MAX_BYTES = 512L * 1024L
+    private const val MAX_BYTES = 1024L * 1024L
     private val lock = Any()
     private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
 

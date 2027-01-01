@@ -14,10 +14,15 @@ object WakeState {
     )
 
     private const val MAX_LOGS = 100
+    private const val SIGNAL_LOG_INTERVAL_MS = 5_000L
+    private const val SIGNAL_LOG_STRONG_INTERVAL_MS = 10_000L
+    private const val SIGNAL_LOG_STRONG_RSSI = -70
+    private const val SIGNAL_LOG_STRONG_STABLE_MS = 5_000L
     const val WAKE_COOLDOWN_MS = 120_000L
     private val signalLogList = ArrayDeque<SignalLog>()
     private val wakeLogList = ArrayDeque<WakeLog>()
     private var initialized = false
+    private var strongSignalSince = 0L
 
     @Volatile var running: Boolean = false
     // 仅记录应用自身 BLE 扫描收到的信号；系统关联事件使用 companionSeenAt/companionLostAt。
@@ -83,12 +88,23 @@ object WakeState {
         load(context)
         val appContext = context.applicationContext
         synchronized(this) {
-            if (signalLogList.size >= MAX_LOGS) signalLogList.removeFirst()
-            signalLogList.addLast(SignalLog(time, rssi))
-            Prefs.setSignalLogsRaw(
-                appContext,
-                signalLogList.joinToString("\n") { "${it.time}|${it.rssi}" }
-            )
+            if (rssi > SIGNAL_LOG_STRONG_RSSI) {
+                if (strongSignalSince == 0L) strongSignalSince = time
+            } else {
+                strongSignalSince = 0L
+            }
+            val strongStable = strongSignalSince > 0L &&
+                time - strongSignalSince >= SIGNAL_LOG_STRONG_STABLE_MS
+            val interval = if (strongStable) SIGNAL_LOG_STRONG_INTERVAL_MS else SIGNAL_LOG_INTERVAL_MS
+            val last = signalLogList.lastOrNull()
+            if (last == null || time - last.time >= interval) {
+                if (signalLogList.size >= MAX_LOGS) signalLogList.removeFirst()
+                signalLogList.addLast(SignalLog(time, rssi))
+                Prefs.setSignalLogsRaw(
+                    appContext,
+                    signalLogList.joinToString("\n") { "${it.time}|${it.rssi}" }
+                )
+            }
         }
         AppLog.i(appContext, "signal rssi=$rssi")
     }
