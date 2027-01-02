@@ -4,6 +4,7 @@
 
 ## 当前状态
 
+- **新增方向（2027-01-02 用户明确授权）**：按方案二实现本项目独立数字钥匙（root 开发机研究协议/密钥/登录，最终非 root 手机使用）；完整研究结论、root 机步骤与分阶段计划见 [`DIRECT_DIGITAL_KEY.md`](DIRECT_DIGITAL_KEY.md)。现有唤醒/卡片/自动锁车链路保留为回退。
 - 功能：BLE 发现数字钥匙后唤醒领克官方服务；卡片锁态与车机主机蓝牙配合默认开启的「暂停唤醒」开关控制是否暂停唤醒；默认关闭的「自动锁车」（数字钥匙信号从有到无且卡片仍解锁时点击官方卡片锁定按钮）。界面和行为约定见 `AGENTS.md` 第 6 节。
 - 后台扫描改为 PendingIntent 版 `startScan(filters, settings, PendingIntent)` + 动态 `RECEIVER_NOT_EXPORTED` 接收器（结果/错误），息屏 FGS 提升保留；已通过 `:app:assembleDebug` / `:app:lintDebug`。真机（debug，OPPO PHY110 / Android 17，领克 App 4.3.3）：息屏 2 分钟 `Suspended +0`（改前 `ScanCallback` 同条件 `Suspended +120s`）；用匹配全部广播的临时过滤器验证过结果投递（11 条结果 → 信号记录 + 自动唤醒成功，WakeLauncher 成功）；停止检测可清理 PendingIntent 扫描；临时过滤器已还原；未在实车验证接近解锁/远离上锁。
 - 新增 `AppLog` 文件日志（`/sdcard/Android/data/<包名>/files/lynkwake.log`，1 MB 轮转 `.1`），已覆盖服务/屏幕/FGS/扫描/信号/唤醒/主机/卡片事件；debug 实测文件写入、亮灭屏事件与轮转正常。
